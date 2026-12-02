@@ -45,7 +45,7 @@ impl Interfaz {
             let formato = *formato;
             let mut listo = None;
             let r = egui::Modal::new(egui::Id::unique("exportar")).show(ctx, |ui| {
-                ui.set_width(ancho_modal(ui, 340.0));
+                ui.set_width(ancho_modal(ui, 520.0));
                 ui.label(RichText::new(formato.titulo()).size(14.0).strong());
                 ui.add_space(4.0);
                 ui.horizontal(|ui| {
@@ -112,7 +112,7 @@ impl Interfaz {
         let formato = *formato;
         let mut reemplazar = None;
         let r = egui::Modal::new(egui::Id::unique("reemplazar")).show(ctx, |ui| {
-            ui.set_width(ancho_modal(ui, 340.0));
+            ui.set_width(ancho_modal(ui, 520.0));
             ui.label(
                 RichText::new("Ya existen en esa carpeta")
                     .size(14.0)

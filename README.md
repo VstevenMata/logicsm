@@ -16,22 +16,22 @@
 
 ---
 
-LogicSM es un entorno de escritorio para aprender electrónica digital. En vez de dibujar cables, el circuito se escribe en un lenguaje sencillo, y la app lo dibuja y lo simula automáticamente.
+LogicSM es un entorno para aprender electrónica digital, en la computadora o en el celular. En vez de dibujar cables, el circuito se escribe en un lenguaje sencillo, y la app lo dibuja y lo simula automáticamente.
 
 ```cpp
 circuit HalfAdder {
     in A, B;
     out Suma, Acarreo;
 
-    Suma    = xor(A, B);
-    Acarreo = and(A, B);
+    Suma    = A ^ B;   // xor (en el editor se ve A ⊕ B)
+    Acarreo = A * B;   // and
 }
 ```
 
 ## Qué permite
 
 - **Escribir circuitos en código** y verlos dibujados al instante.
-- **Simular en tiempo real** con interruptores, pulsadores, reloj y paso a paso.
+- **Simular en tiempo real** con interruptores, pulsadores, reloj (de 1 a 100 Hz) y paso a paso.
 - **Crear componentes propios** y reutilizarlos: de compuertas a sumadores, ALU y una CPU educativa.
 - **Aprender con ayudas exactas:** errores con sugerencia, tabla de verdad y verificación de resultados.
 - **Exportar** a Verilog y a LogicCircuit (próximamente).
@@ -66,7 +66,7 @@ En desarrollo. El lenguaje, el simulador y las herramientas educativas ya funcio
 
 | | Etapa |
 |---|---|
-| ✅ | Interfaz con tema claro y oscuro, de escritorio y en el navegador |
+| ✅ | Interfaz con tema claro y oscuro: escritorio, navegador y celular |
 | ✅ | Instaladores, actualización automática y publicación de versiones para Linux, macOS y Windows |
 | ✅ | Revisión automática de cada cambio (CI) |
 | ✅ | Lenguaje: circuitos propios, buses, `for`, dispositivos y memorias |
@@ -82,7 +82,7 @@ En desarrollo. El lenguaje, el simulador y las herramientas educativas ya funcio
 
 ## Hecho en Rust
 
-LogicSM está escrito por completo en Rust. Su autor, Steven Mata Quirós, completó el curso [Aprende Rust](https://aprenderust.dev) (26 lecciones, 95 ejercicios y 7 exámenes).
+LogicSM está escrito por completo en Rust. Yo, Steven Mata Quirós, el autor de este sistema, completé el curso [Aprende Rust](https://aprenderust.dev) (26 lecciones, 95 ejercicios y 7 exámenes).
 
 <p align="center">
   <a href="https://aprenderust.dev/certificado/8a8ae32b-882e-410e-ae47-134b4e9d5995">

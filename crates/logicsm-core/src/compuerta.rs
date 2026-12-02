@@ -36,7 +36,7 @@ impl Valor {
     }
 }
 
-/// Compuertas predefinidas del lenguaje (`and(A, B)`, `not(X)`, `tristate(D, E)`…).
+/// Compuertas predefinidas del lenguaje (`A * B`, `!X`, `tristate(D, E)`…).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Compuerta {
     And,
@@ -67,6 +67,21 @@ impl Compuerta {
             Not => "not",
             Buffer => "buffer",
             Tristate => "tristate",
+        }
+    }
+
+    /// Cómo se escribe en el código, para los mensajes: "`*` (and)", "`buffer`"
+    pub fn escrita(self) -> &'static str {
+        match self {
+            And => "`*` (and)",
+            Or => "`+` (or)",
+            Xor => "`^` (xor)",
+            Nand => "`!( * )` (nand)",
+            Nor => "`!( + )` (nor)",
+            Xnor => "`!( ^ )` (xnor)",
+            Not => "`!` (not)",
+            Buffer => "`buffer`",
+            Tristate => "`tristate`",
         }
     }
 

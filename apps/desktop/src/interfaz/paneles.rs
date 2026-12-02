@@ -69,10 +69,21 @@ impl Interfaz {
         ui.horizontal_centered(|ui| {
             ui.image((self.logo.id(), vec2(22.0, 22.0)));
             if movil {
-                ui.menu_button("Menú", |ui| {
-                    filas_chicas(ui);
-                    self.menu(ui);
-                });
+                // Los submenús se despliegan adentro (ver `submenu`): tocar uno no debe cerrarlo
+                use egui::containers::menu::{MenuButton, MenuConfig};
+                MenuButton::new("Menú")
+                    .config(
+                        MenuConfig::new()
+                            .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside),
+                    )
+                    .ui(ui, |ui| {
+                        filas_chicas(ui);
+                        ui.set_min_width(220.0);
+                        let alto = ui.ctx().content_rect().height() - 80.0;
+                        egui::ScrollArea::vertical()
+                            .max_height(alto)
+                            .show(ui, |ui| self.menu(ui));
+                    });
             } else {
                 ui.label(RichText::new("LogicSM").size(14.0).strong());
                 ui.add_space(6.0);
@@ -115,18 +126,6 @@ impl Interfaz {
             {
                 self.paso();
             }
-            egui::ComboBox::from_id_salt("frecuencia")
-                .width(if movil { 58.0 } else { 70.0 })
-                .selected_text(hz(self.frecuencia))
-                .height(400.0)
-                .show_ui(ui, |ui| {
-                    filas_chicas(ui);
-                    for f in FRECUENCIAS {
-                        ui.selectable_value(&mut self.frecuencia, f, hz(f));
-                    }
-                })
-                .response
-                .on_hover_text("Frecuencia del reloj");
             if boton(ui, rotulo("Reiniciar"), Icono::Reiniciar, false)
                 .on_hover_text("Pone las entradas en 0 y borra la memoria")
                 .clicked()
@@ -188,7 +187,9 @@ impl Interfaz {
             ui.add(egui::Button::new(texto).shortcut_text(atajo(a)))
                 .clicked()
         };
-        ui.menu_button("Archivo", |ui| {
+        let tocado = std::cell::Cell::new(false);
+        let tocado = &tocado;
+        submenu(ui, movil, tocado, "Archivo", |ui| {
             filas_chicas(ui);
             if opcion(ui, "Nuevo proyecto…", "Ctrl+N") {
                 self.pedir(&ctx, Accion::Nuevo);
@@ -209,7 +210,7 @@ impl Interfaz {
             if opcion(ui, "Guardar como…", "Ctrl+Shift+S") {
                 self.guardar(true);
             }
-            ui.menu_button("Exportar", |ui| {
+            submenu(ui, movil, tocado, "Exportar", |ui| {
                 filas_chicas(ui);
                 self.exportar(ui);
             });
@@ -221,11 +222,11 @@ impl Interfaz {
                 self.pedir(&ctx, Accion::Salir);
             }
         });
-        ui.menu_button("Editar", |ui| {
+        submenu(ui, movil, tocado, "Editar", |ui| {
             filas_chicas(ui);
             self.editar(ui);
         });
-        ui.menu_button("Ver", |ui| {
+        submenu(ui, movil, tocado, "Ver", |ui| {
             filas_chicas(ui);
             // Igual que en VS Code, el zoom es de toda la ventana
             if opcion(ui, "Acercar", "Ctrl++") {
@@ -241,8 +242,11 @@ impl Interfaz {
             ui.checkbox(&mut self.ver_proyecto, "Panel de proyecto  (Ctrl+B)");
             ui.checkbox(&mut self.ver_senales, "Entradas y salidas  (Ctrl+Alt+B)");
             ui.checkbox(&mut self.ver_inferior, "Panel inferior  (Ctrl+J)");
+            ui.separator();
+            // XOR, NAND, NOR y XNOR armados con AND, OR y NOT, al lado del código
+            ui.checkbox(&mut self.extendida, "Versión extendida");
         });
-        ui.menu_button("Simulación", |ui| {
+        submenu(ui, movil, tocado, "Simulación", |ui| {
             filas_chicas(ui);
             let hay = self.hay_reloj();
             let texto = if self.corriendo { "Pausa" } else { "Ejecutar" };
@@ -278,12 +282,14 @@ impl Interfaz {
                 self.parte = Vista::Abajo;
             }
         });
-        ui.menu_button("Ayuda", |ui| {
+        submenu(ui, movil, tocado, "Ayuda", |ui| {
             filas_chicas(ui);
             if opcion(ui, "Guía del lenguaje", "F1") {
                 self.ventana = Some(Ventana::Guia);
             }
-            ui.menu_button("Ejemplos", |ui| self.lista_de_ejemplos(ui));
+            submenu(ui, movil, tocado, "Ejemplos", |ui| {
+                self.lista_de_ejemplos(ui)
+            });
             if opcion(ui, "Atajos de teclado", "") {
                 self.ventana = Some(Ventana::Atajos);
             }
@@ -303,6 +309,14 @@ impl Interfaz {
                 self.ventana = Some(Ventana::Acerca);
             }
         });
+        // En el celular el Menú no se cierra solo (sus submenús se abren adentro): se
+        // cierra al tocar una opción, no al abrir o cerrar un submenú
+        let adentro = ui
+            .input(|i| i.pointer.interact_pos())
+            .is_some_and(|p| ui.min_rect().contains(p));
+        if movil && !tocado.get() && adentro && ui.input(|i| i.pointer.any_click()) {
+            ui.close();
+        }
     }
 
     /// Circuitos clásicos que se agregan al proyecto (menú Ayuda y panel Proyecto)
@@ -365,6 +379,11 @@ impl Interfaz {
         ui.separator();
         if opcion(ui, "Seleccionar todo", "Ctrl+A") {
             self.para_editor = Some(tecla(egui::Key::A));
+        }
+        ui.separator();
+        // Proyectos de antes: and(A, B) → A * B en todos los archivos
+        if opcion(ui, "Pasar todo a fórmula", "") {
+            self.pasar_a_formula(None);
         }
     }
 
@@ -581,5 +600,25 @@ impl Interfaz {
         let a = self.proyecto.actual();
         let marca = if a.sin_guardar() { " •" } else { "" };
         format!("Código — {}{marca}", a.nombre)
+    }
+}
+
+/// Submenú: al costado en escritorio. En el celular se despliega hacia abajo dentro del
+/// Menú, así todo abre en el mismo sentido y no se sale de la pantalla angosta.
+/// `tocado` avisa que el toque fue para abrir o cerrar uno (el Menú no se cierra).
+fn submenu(
+    ui: &mut egui::Ui,
+    movil: bool,
+    tocado: &std::cell::Cell<bool>,
+    titulo: &str,
+    contenido: impl FnOnce(&mut egui::Ui),
+) {
+    if movil {
+        let r = egui::CollapsingHeader::new(titulo).show(ui, contenido);
+        if r.header_response.clicked() {
+            tocado.set(true);
+        }
+    } else {
+        ui.menu_button(titulo, contenido);
     }
 }

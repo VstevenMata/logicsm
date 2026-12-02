@@ -92,6 +92,9 @@ pub enum Tipo {
     Mas,         // +
     MasMas,      // ++
     Menos,       // -
+    Asterisco,   // * (and)
+    Circunflejo, // ^ (xor)
+    Exclamacion, // ! (not)
     /// `// ...` o `/* ... */`: solo los devuelve [`resaltar`], para el editor
     Comentario,
     Fin,
@@ -196,6 +199,9 @@ fn lexer(fuente: &str, comentarios: bool) -> (Vec<Token>, Vec<Error>) {
                     b'=' => Tipo::Igual,
                     b'<' => Tipo::Menor,
                     b'-' => Tipo::Menos,
+                    b'*' => Tipo::Asterisco,
+                    b'^' => Tipo::Circunflejo,
+                    b'!' => Tipo::Exclamacion,
                     b'.' if b.get(i) == Some(&b'.') => {
                         i += 1;
                         Tipo::PuntoPunto
@@ -278,7 +284,7 @@ mod tests {
     fn numeros_simbolos_y_comentarios() {
         use Tipo::*;
         assert_eq!(
-            tipos("8 0xFF 0b1010 // nada\n A[0..3] /* nada */ i++ \"datos.hex\""),
+            tipos("8 0xFF 0b1010 // nada\n A[0..3] /* nada */ i++ \"datos.hex\" !A*B^C"),
             [
                 Entero(8),
                 Entero(255),
@@ -292,6 +298,12 @@ mod tests {
                 Ident("i".into()),
                 MasMas,
                 Texto("datos.hex".into()),
+                Exclamacion,
+                Ident("A".into()),
+                Asterisco,
+                Ident("B".into()),
+                Circunflejo,
+                Ident("C".into()),
                 Fin,
             ]
         );
