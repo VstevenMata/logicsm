@@ -269,15 +269,8 @@ impl Interfaz {
                             codigo[..fin].chars().count(),
                         ));
                         let (rayas_pista, ocultos) = rayas(texto, None);
-                        let mut trabajo = colorear(
-                            texto,
-                            &fuente,
-                            c,
-                            None,
-                            &rayas_pista,
-                            &ocultos,
-                            alto_fuente,
-                        );
+                        let mut trabajo =
+                            colorear(texto, &fuente, c, None, &rayas_pista, &ocultos, alto_fuente);
                         for tramo in &mut trabajo.sections {
                             if tramo.format.color != Color32::TRANSPARENT {
                                 tramo.format.color = c.tenue;
