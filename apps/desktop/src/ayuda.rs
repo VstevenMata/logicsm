@@ -13,8 +13,8 @@ circuit MedioSumador {
     in A, B;
     out Suma, Acarreo;
 
-    Suma    = xor(A, B);
-    Acarreo = and(A, B);
+    Suma    = A ^ B;
+    Acarreo = A * B;
 }
 ",
 );
@@ -31,7 +31,7 @@ circuit SumadorCompleto {
     m2 = MedioSumador(m1.Suma, Cin);
 
     S    = m2.Suma;
-    Cout = or(m1.Acarreo, m2.Acarreo);
+    Cout = m1.Acarreo + m2.Acarreo;
 }
 ",
 );
@@ -86,8 +86,8 @@ circuit MedioRestador {
     in A, B;
     out Resta, Prestamo;
 
-    Resta    = xor(A, B);
-    Prestamo = and(not(A), B);
+    Resta    = A ^ B;
+    Prestamo = !A * B;
 }
 ",
 );
@@ -99,7 +99,7 @@ circuit Mux2 {
     in A, B, S;
     out Y;
 
-    Y = or(and(A, not(S)), and(B, S));
+    Y = A * !S + B * S;
 }
 ",
 );
@@ -128,10 +128,10 @@ circuit Deco2a4 {
     in A1, A0;
     out Y0, Y1, Y2, Y3;
 
-    Y0 = and(not(A1), not(A0));
-    Y1 = and(not(A1), A0);
-    Y2 = and(A1, not(A0));
-    Y3 = and(A1, A0);
+    Y0 = !A1 * !A0;
+    Y1 = !A1 * A0;
+    Y2 = A1 * !A0;
+    Y3 = A1 * A0;
 }
 ",
 );
@@ -144,9 +144,9 @@ circuit Codificador4a2 {
     in D3, D2, D1, D0;
     out A1, A0, V;
 
-    A1 = or(D3, D2);
-    A0 = or(D3, and(D1, not(D2)));
-    V  = or(D3, D2, D1, D0);
+    A1 = D3 + D2;
+    A0 = D3 + D1 * !D2;
+    V  = D3 + D2 + D1 + D0;
 }
 ",
 );
@@ -158,9 +158,9 @@ circuit Comparador1 {
     in A, B;
     out Mayor, Igual, Menor;
 
-    Mayor = and(A, not(B));
-    Menor = and(not(A), B);
-    Igual = xnor(A, B);
+    Mayor = A * !B;
+    Menor = !A * B;
+    Igual = !(A ^ B); // xnor
 }
 ",
 );
@@ -176,9 +176,9 @@ circuit Comparador2 {
     alto = Comparador1(A1, B1);
     bajo = Comparador1(A0, B0);
 
-    Mayor = or(alto.Mayor, and(alto.Igual, bajo.Mayor));
-    Menor = or(alto.Menor, and(alto.Igual, bajo.Menor));
-    Igual = and(alto.Igual, bajo.Igual);
+    Mayor = alto.Mayor + alto.Igual * bajo.Mayor;
+    Menor = alto.Menor + alto.Igual * bajo.Menor;
+    Igual = alto.Igual * bajo.Igual;
 }
 ",
 );
@@ -190,7 +190,7 @@ circuit Paridad4 {
     in D3, D2, D1, D0;
     out P;
 
-    P = xor(D3, D2, D1, D0);
+    P = D3 ^ D2 ^ D1 ^ D0;
 }
 ",
 );
@@ -204,8 +204,8 @@ circuit LatchSR {
     in S, R;
     out Q, Qn;
 
-    Qn = nor(S, Q);
-    Q  = nor(R, Qn);
+    Qn = !(S + Q);   // nor
+    Q  = !(R + Qn);  // nor
 }
 ",
 );
@@ -218,7 +218,7 @@ circuit LatchD {
     in D, E;
     out Q, Qn;
 
-    sr = LatchSR(and(D, E), and(not(D), E));
+    sr = LatchSR(D * E, !D * E);
 
     Q  = sr.Q;
     Qn = sr.Qn;
@@ -234,7 +234,7 @@ circuit FlipFlopD {
     in D, C;
     out Q, Qn;
 
-    maestro = LatchD(D, not(C));    // copia D mientras C = 0
+    maestro = LatchD(D, !C);        // copia D mientras C = 0
     esclavo = LatchD(maestro.Q, C); // lo pasa a Q cuando C = 1
 
     Q  = esclavo.Q;
@@ -253,10 +253,10 @@ circuit Contador {
     out Q[4];
 
     // Q + 1: cada bit cambia cuando todos los de abajo están en 1
-    f0 = FlipFlopD(not(Q[0]), CLK);
-    f1 = FlipFlopD(xor(Q[1], Q[0]), CLK);
-    f2 = FlipFlopD(xor(Q[2], and(Q[0], Q[1])), CLK);
-    f3 = FlipFlopD(xor(Q[3], and(Q[0], Q[1], Q[2])), CLK);
+    f0 = FlipFlopD(!Q[0], CLK);
+    f1 = FlipFlopD(Q[1] ^ Q[0], CLK);
+    f2 = FlipFlopD(Q[2] ^ Q[0] * Q[1], CLK);
+    f3 = FlipFlopD(Q[3] ^ Q[0] * Q[1] * Q[2], CLK);
     Q[0] = f0.Q;
     Q[1] = f1.Q;
     Q[2] = f2.Q;
@@ -304,6 +304,22 @@ fn seccion(ui: &mut egui::Ui, texto: &str) {
     ui.add_space(4.0);
 }
 
+/// Dos columnas: código y qué es (en el celular se desliza de lado)
+fn tabla(ui: &mut egui::Ui, id: &str, filas: &[(&str, &str)]) {
+    egui::ScrollArea::horizontal().id_salt(id).show(ui, |ui| {
+        egui::Grid::new(id)
+            .striped(true)
+            .spacing(vec2(24.0, 4.0))
+            .show(ui, |ui| {
+                for (izquierda, derecha) in filas {
+                    ui.label(RichText::new(*izquierda).monospace().strong());
+                    ui.label(RichText::new(*derecha).monospace());
+                    ui.end_row();
+                }
+            });
+    });
+}
+
 fn codigo(ui: &mut egui::Ui, texto: &str) {
     egui::Frame::new()
         .fill(ui.visuals().extreme_bg_color)
@@ -315,62 +331,95 @@ fn codigo(ui: &mut egui::Ui, texto: &str) {
         });
 }
 
+/// Puntos de una lista
+fn lista(ui: &mut egui::Ui, puntos: &[&str]) {
+    for punto in puntos {
+        ui.label(format!("•  {punto}"));
+    }
+}
+
+/// Subtítulo dentro de una sección
+fn subtitulo(ui: &mut egui::Ui, texto: &str) {
+    ui.add_space(6.0);
+    ui.label(RichText::new(texto).strong());
+}
+
 pub fn guia(ui: &mut egui::Ui) {
     ui.label(
         "En LogicSM el circuito se escribe como código. La app lo dibuja y lo simula \
-         mientras escribes.",
+         mientras escribes. Funciona igual en la computadora y en el celular.",
     );
 
     seccion(ui, "Un circuito");
     ui.label("Se declaran las entradas (in), las salidas (out) y cómo se conectan:");
     codigo(
         ui,
-        "circuit MiCircuito {\n    in A, B;\n    out X;\n\n    X = and(A, B);\n}",
+        "circuit MiCircuito {\n    in A, B;\n    out X;\n\n    X = A * B;\n}",
+    );
+    ui.label("Asignar a un nombre nuevo crea una señal intermedia; 0 y 1 son constantes:");
+    codigo(ui, "p = A * B;\nX = p ^ C;\nY = A * 1;");
+    ui.label("Comentarios:");
+    codigo(ui, "// una línea\n/* varias\n   líneas */");
+
+    seccion(ui, "Fórmulas");
+    ui.label("Las compuertas se escriben como en el álgebra de Boole:");
+    tabla(
+        ui,
+        "guia_formulas",
+        &[
+            ("A * B", "and   (se ve A • B)"),
+            ("A + B", "or"),
+            ("A ^ B", "xor   (se ve A ⊕ B)"),
+            ("!A", "not   (se ve A con una raya arriba)"),
+            ("!(A * B)", "nand  (raya sobre A • B)"),
+            ("!(A + B)", "nor   (raya sobre A + B)"),
+            ("!(A ^ B)", "xnor  (raya sobre A ⊕ B)"),
+        ],
+    );
+    lista(
+        ui,
+        &[
+            "En la línea del cursor el código se ve tal cual; en las demás se ve en álgebra, \
+             con la raya arriba como en el cuaderno.",
+            "Primero se hace el !, después el *, después el ^ y al final el +. Los paréntesis \
+             agrupan.",
+            "Una cadena como A + B + C es una sola compuerta de 3 entradas, y !(A + B + C) un \
+             solo nor de 3.",
+        ],
+    );
+    codigo(ui, "Y = A * !B + !(C + D) * E;");
+    ui.label(
+        "Ver › Versión extendida muestra al lado de cada línea el XOR, NAND, NOR o XNOR \
+         armado solo con AND, OR y NOT; por ejemplo !(A ^ B) como A * B + !A * !B.",
+    );
+    ui.label(
+        "En proyectos de antes, and(A, B), or(...), not(...)... dan error: el botón \
+         \"Cambiar a fórmula\" de Problemas lo arregla, y Editar › Pasar todo a fórmula \
+         cambia todos los archivos de una vez.",
     );
 
-    seccion(ui, "Compuertas");
-    // En el celular la tabla se desliza de lado
-    egui::ScrollArea::horizontal()
-        .id_salt("guia_compuertas")
-        .show(ui, |ui| {
-            egui::Grid::new("guia_compuertas")
-                .striped(true)
-                .spacing(vec2(24.0, 4.0))
-                .show(ui, |ui| {
-                    for (nombre, uso) in [
-                        ("and, or, xor", "2 o más entradas: and(A, B, C)"),
-                        ("nand, nor, xnor", "2 o más entradas: nor(A, B)"),
-                        ("not", "1 entrada: not(A)"),
-                        ("buffer", "1 entrada: buffer(A)"),
-                    ] {
-                        ui.label(RichText::new(nombre).monospace().strong());
-                        ui.label(RichText::new(uso).monospace());
-                        ui.end_row();
-                    }
-                });
-        });
-    ui.label("Cada llamada es una compuerta nueva. Se pueden anidar:");
-    codigo(ui, "Y = or(X, not(C));   // la salida del not entra al or");
-
-    seccion(ui, "Señales intermedias");
-    ui.label("Asignar a un nombre nuevo crea una señal que se puede usar después:");
-    codigo(ui, "p = and(A, B);\nX = xor(p, C);");
-
-    seccion(ui, "Constantes");
-    codigo(ui, "X = and(A, 1);   // 0 y 1 van donde va una señal");
+    seccion(ui, "Buffer y tristate");
+    ui.label(
+        "No son álgebra de Boole, así que se escriben como función. El tristate deja pasar \
+         el dato solo si habilitar vale 1; si no, no maneja el cable (Z). Varios tristate \
+         pueden ir a la misma señal:",
+    );
+    codigo(
+        ui,
+        "Y = buffer(A);\nY = tristate(A, EA);   // dato, habilitar\nY = tristate(B, EB);",
+    );
 
     seccion(ui, "El orden no importa");
     ui.label(
-        "Una señal se puede usar antes de definirse. Así se arma la realimentación, \
-         que es la base de la memoria:",
+        "Una señal se puede usar antes de definirse. Así se arma la realimentación, que es \
+         la base de la memoria:",
     );
-    codigo(ui, "Q  = nor(R, Qn);\nQn = nor(S, Q);");
+    codigo(ui, "Q  = !(R + Qn);\nQn = !(S + Q);");
 
     seccion(ui, "Circuitos propios");
     ui.label(
-        "Un circuito se puede usar dentro de otro, como si fuera una compuerta. \
-         Cada uso es una copia nueva con sus propias compuertas. Puede estar en el \
-         mismo archivo o en cualquier otro archivo del proyecto, sin import:",
+        "Un circuito se usa dentro de otro como si fuera una compuerta. Cada uso es una \
+         copia nueva. Puede estar en el mismo archivo o en otro del proyecto, sin import:",
     );
     codigo(
         ui,
@@ -379,40 +428,35 @@ pub fn guia(ui: &mut egui::Ui) {
          S  = m2.Suma;",
     );
     ui.label(
-        "Se simula el archivo abierto: su `main`, o si no tiene, el último circuito \
-         del archivo que ningún otro usa.",
+        "Se simula el archivo abierto: su `main` o, si no tiene, el último circuito del \
+         archivo que ningún otro usa.",
     );
 
     seccion(ui, "Buses");
-    ui.label(
-        "Un bus junta varios bits con un solo nombre. Se elige un bit con [i] y un \
-         tramo con [a..b]:",
-    );
+    ui.label("Un bus junta varios bits con un nombre. Un bit es [i] y un tramo es [a..b]:");
     codigo(
         ui,
         "in A[4], B[4];       // buses de 4 bits: A[0] ... A[3]\n\
-         X = and(A, B);       // compuertas bit a bit: 4 AND\n\
-         Y = and(A, E);       // un bit suelto se repite: A[i] AND E\n\
+         X = A * B;           // bit a bit: 4 AND\n\
+         Y = A * E;           // un bit suelto se repite: A[i] AND E\n\
          a = A[0..1];         // tramo de 2 bits",
     );
-
-    seccion(ui, "Split");
+    subtitulo(ui, "Split");
     ui.label(
-        "Es un componente, como and. El lado dice hacia dónde van los pines sueltos: \
-         .derecha separa un bus (los pines salen por la derecha) y .izquierda junta \
-         señales en un bus (los pines entran por la izquierda). El primer pin es el bit 0:",
+        "Separa o junta buses. El lado dice hacia dónde van los pines sueltos: .derecha \
+         separa (salen por la derecha) y .izquierda junta (entran por la izquierda). El \
+         primer pin es el bit 0:",
     );
     codigo(
         ui,
-        "a = split.derecha(A);           // 1 entrada (A[3]) → 3 salidas: a[0], a[1], a[2]\n\
-         B = split.izquierda(x, y, z);   // 3 entradas → 1 salida (B[3], B[0] = x)",
+        "a = split.derecha(A);           // A[3] → a[0], a[1], a[2]\n\
+         B = split.izquierda(x, y, z);   // x, y, z → B[3] (B[0] = x)",
     );
-
-    seccion(ui, "Repetir con for");
+    subtitulo(ui, "Repetir con for");
     ui.label(
         "`Circuito nombre[n];` crea n copias; sus entradas se conectan con \
-         nombre[i].Entrada = .... El for repite sentencias al compilar (no durante la \
-         simulación) y su variable solo se usa en los índices:",
+         nombre[i].Entrada = .... El for se desenrolla al compilar y su variable solo va en \
+         los índices:",
     );
     codigo(
         ui,
@@ -423,20 +467,16 @@ pub fn guia(ui: &mut egui::Ui) {
 
     seccion(ui, "Pulsador y reloj");
     ui.label("Son entradas como in. Dentro de otro circuito se comportan como pines normales:");
-    codigo(ui, "button B;    // pulsador\nclock CLK;   // reloj");
-
-    seccion(ui, "Tristate");
-    ui.label(
-        "Deja pasar el dato cuando habilitar vale 1; si no, no maneja el cable (Z). \
-         Varios tristate pueden ir a la misma señal:",
+    codigo(
+        ui,
+        "button B;    // pulsador: vale 1 mientras se mantiene presionado\nclock CLK;   // reloj",
     );
-    codigo(ui, "Y = tristate(A, EA);\nY = tristate(B, EB);");
 
     seccion(ui, "Memorias");
     ui.label(
         "Primero el molde (bits de dirección, bits de dato); cada uso es una memoria nueva. \
          Los datos de la ROM van en hexadecimal desde la dirección 0. La RAM escribe en el \
-         flanco de subida del reloj. Un molde fuera de los circuitos se ve en todo el proyecto:",
+         flanco de subida del reloj. Un molde fuera de los circuitos sirve en todo el proyecto:",
     );
     codigo(
         ui,
@@ -452,65 +492,82 @@ pub fn guia(ui: &mut egui::Ui) {
         "led L(Q);\n\
          display7 D(a, b, c, d, e, f, g, dp);  // o un bus: display7 D(X);\n\
          matrix M(8, 8, filas, columnas);\n\
-         probe P(CLK, Q);",
+         probe P(CLK, Q);                      // dibuja las ondas en el lienzo",
     );
 
-    seccion(ui, "Proyecto");
-    for paso in [
-        "Un proyecto es un solo archivo .SA con varios archivos adentro, como en LogicCircuit.",
-        "El botón + del panel Proyecto pide un nombre y crea un archivo vacío.",
-        "Click derecho sobre un archivo para renombrarlo o eliminarlo.",
-        "Ayuda › Ejemplos (o \"Agregar ejemplo\") suma circuitos clásicos al proyecto.",
-        "Guardar pide nombre y lugar la primera vez; después guarda ahí todo el proyecto.",
-        "Archivo › Exportar saca archivos del proyecto como .SA suelto, imagen (PNG) o tabla \
-         de verdad (CSV). Eliges uno, varios o todos; si son varios, se guardan en una carpeta.",
-    ] {
-        ui.label(format!("•  {paso}"));
-    }
-
-    seccion(ui, "Comentarios");
-    codigo(ui, "// una línea\n/* varias\n   líneas */");
-
     seccion(ui, "Reglas");
-    for regla in [
-        "Distingue mayúsculas: Q y q son señales distintas.",
-        "Cada señal se asigna una sola vez.",
-        "Toda salida (out) debe recibir un valor.",
-        "Los nombres usan letras sin tilde ni ñ, dígitos y _.",
-        "Las palabras reservadas (circuit, in, out, and, led…) no se pueden usar como nombres.",
-    ] {
-        ui.label(format!("•  {regla}"));
-    }
+    lista(
+        ui,
+        &[
+            "Distingue mayúsculas: Q y q son señales distintas.",
+            "Cada señal se asigna una sola vez.",
+            "Toda salida (out) debe recibir un valor.",
+            "Los nombres usan letras sin tilde ni ñ, dígitos y _.",
+            "Las palabras reservadas (circuit, in, out, and, led…) no se pueden usar como \
+             nombres.",
+        ],
+    );
 
     seccion(ui, "Usar la app");
-    for paso in [
-        "Haz click en una entrada (en el dibujo o a la derecha) para cambiarla entre 0 y 1.",
-        "Cables y salidas en verde valen 1, en gris 0 y en rojo X (desconocido, por ejemplo \
-         un flip-flop que todavía no recibió set ni reset). Reiniciar pone todo en 0.",
-        "Arrastra compuertas, entradas y cajas para acomodarlas: se guardan con el proyecto. \
-         Ctrl+Z deshace un movimiento y Reordenar las devuelve a su lugar.",
-        "Mueve el lienzo arrastrando el fondo; la rueda o dos dedos en el touchpad acercan y alejan.",
-        "Pasa el mouse sobre una pieza para ver su nombre. Cada circuito propio se ve como una caja.",
-        "Los errores aparecen en la pestaña Problemas; con un click vas a su línea.",
-        "Arrastra un archivo .SA a la ventana para abrirlo; con un proyecto abierto, se agrega \
-         y su circuito se declara en el archivo abierto.",
-        "Arrastra un archivo de la lista Proyecto al código o al circuito para declararlo ahí.",
-        "La pestaña Tabla de verdad muestra todas las combinaciones de entradas. Llena la \
-         columna \"esperado\" (click en -) y te dice en qué fila falla tu circuito.",
-        "Con la columna \"esperado\" llena, \"Crear circuito desde lo esperado\" escribe el \
-         circuito más simple que la cumple, en un archivo nuevo.",
-        "\"Comparar con\" dice si el circuito abierto hace lo mismo que otro archivo y, si no, \
-         en qué combinación difieren.",
-        "Con latches o flip-flops la tabla sale en X (cada fila arranca sin saber qué \
-         guardan): marca \"Partir desde Reset\" para que arranquen en 0.",
-        "Problemas avisa de las entradas que el circuito no usa.",
-        "Con un clock en el circuito, Ejecutar (F5) lo hace latir con la frecuencia elegida \
-         en la barra y Paso a paso (F10) avanza medio ciclo. Todos los clock laten juntos.",
-        "Un pulsador vale 1 solo mientras lo mantienes presionado.",
-        "Una sonda (probe) dibuja las ondas de sus señales en el lienzo.",
-    ] {
-        ui.label(format!("•  {paso}"));
-    }
+    subtitulo(ui, "Simular");
+    lista(
+        ui,
+        &[
+            "Toca o haz click en una entrada (en el dibujo o en Entradas y salidas) para \
+             cambiarla entre 0 y 1.",
+            "Verde es 1, gris es 0, rojo es X (desconocido, por ejemplo un flip-flop que \
+             todavía no recibió set ni reset) y lavanda es Z. Reiniciar pone todo en 0.",
+            "Con un clock, Ejecutar (F5) lo hace latir y Paso a paso (F10) avanza medio \
+             ciclo. La velocidad se elige arrastrando la bolita junto al título Circuito, \
+             de 1 a 100 Hz. Todos los clock laten juntos.",
+            "Problemas muestra los errores (con un toque vas a su línea) y avisa de las \
+             entradas que el circuito no usa.",
+        ],
+    );
+    subtitulo(ui, "Lienzo");
+    lista(
+        ui,
+        &[
+            "Arrastra compuertas, entradas y cajas para acomodarlas: se guardan con el \
+             proyecto. Ctrl+Z deshace un movimiento y Reordenar las devuelve a su lugar.",
+            "Arrastra el fondo para mover la vista. Para acercar y alejar: la rueda o dos \
+             dedos en el touchpad; en el celular, pellizca con dos dedos.",
+            "Pasa el mouse sobre una pieza para ver su nombre. Cada circuito propio se ve \
+             como una caja.",
+        ],
+    );
+    subtitulo(ui, "Tabla de verdad");
+    lista(
+        ui,
+        &[
+            "Muestra todas las combinaciones de entradas. Llena la columna \"esperado\" \
+             (toca el -) y te dice en qué fila falla tu circuito.",
+            "Con \"esperado\" lleno, \"Crear circuito desde lo esperado\" escribe el circuito \
+             más simple que la cumple, en un archivo nuevo.",
+            "\"Comparar con\" dice si el circuito abierto hace lo mismo que otro archivo y, si \
+             no, en qué combinación difieren.",
+            "Con latches o flip-flops la tabla sale en X (cada fila arranca sin saber qué \
+             guardan): marca \"Partir desde Reset\" para que arranquen en 0.",
+        ],
+    );
+    subtitulo(ui, "Proyecto");
+    lista(
+        ui,
+        &[
+            "Un proyecto es un solo archivo .SA con varios archivos adentro, como en \
+             LogicCircuit.",
+            "El botón + del panel Proyecto crea un archivo vacío. Click derecho sobre un \
+             archivo para renombrarlo o eliminarlo.",
+            "Ayuda › Ejemplos (o \"Agregar ejemplo\") suma circuitos clásicos al proyecto.",
+            "Guardar pide nombre y lugar la primera vez; después guarda ahí todo el proyecto. \
+             En el navegador el proyecto se guarda solo y Guardar lo descarga.",
+            "Archivo › Exportar saca archivos como .SA suelto, imagen (PNG o SVG) o tabla de \
+             verdad (CSV): uno, varios o todos.",
+            "Arrastra un .SA a la ventana para abrirlo; con un proyecto abierto se agrega y \
+             se declara en el archivo abierto. Arrastra un archivo de la lista Proyecto al \
+             código o al circuito para declararlo ahí.",
+        ],
+    );
 }
 
 pub fn atajos(ui: &mut egui::Ui) {
@@ -580,8 +637,11 @@ pub fn acerca(ui: &mut egui::Ui, logo: &TextureHandle, certificado: &TextureHand
 
         ui.add_space(16.0);
         ui.label(RichText::new("Hecho en Rust").size(15.0).strong());
-        ui.label("Su autor, Steven Mata Quirós, completó el curso Aprende Rust.");
-        ui.add_space(6.0);
+        ui.label(
+            "Yo, Steven Mata Quirós, el autor de este sistema, completé el curso Aprende Rust \
+             (26 lecciones, 95 ejercicios y 7 exámenes).",
+        );
+        ui.add_space(8.0);
         ui.add(
             egui::Image::new((certificado.id(), certificado.size_vec2()))
                 .max_width(ui.available_width())

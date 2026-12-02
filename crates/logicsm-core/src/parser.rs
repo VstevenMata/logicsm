@@ -1,6 +1,7 @@
 //! Parser: tokens → AST. Descenso recursivo escrito a mano.
 //!
-//! `circuit`/`main`, `in`, `out`, `button`, `clock`, compuertas (`X = and(A, not(B));`),
+//! `circuit`/`main`, `in`, `out`, `button`, `clock`, compuertas en fórmula (`X = A * !B;`;
+//! escritas como función dan error con su fórmula, ver [`a_formula`]),
 //! circuitos propios (`m = MedioSumador(A, B);`, `m.Suma`), buses (`A[8]`, `A[i]`,
 //! `A[0..3]`, `split(...)`), arreglos de instancias (`FullAdder fa[8];`), `for`,
 //! dispositivos de salida (`led L(Q);`) y moldes de memoria (`R = rom.size(4, 8, "...");`).
@@ -168,24 +169,76 @@ impl Circuito {
 
 /// Devuelve todos los errores del lexer, o el primero de sintaxis.
 pub fn parsear(fuente: &str) -> Result<Vec<Circuito>, Vec<Error>> {
+    let (resultado, arreglos) = analizar(fuente);
+    // Cada compuerta escrita como función es un error, con su fórmula sugerida
+    let mut errores: Vec<Error> = arreglos
+        .into_iter()
+        .map(|a| Error {
+            mensaje: format!(
+                "`{}(...)` ya no se usa: escribe `{}`",
+                a.compuerta.nombre(),
+                a.formula
+            ),
+            rango: a.rango,
+        })
+        .collect();
+    match resultado {
+        Err(mut otros) => {
+            errores.append(&mut otros);
+            Err(errores)
+        }
+        Ok(_) if !errores.is_empty() => Err(errores),
+        ok => ok,
+    }
+}
+
+/// Una compuerta escrita como función (`and(A, B)`) y la fórmula que la reemplaza
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Arreglo {
+    pub rango: Range<usize>,
+    pub formula: String,
+    pub compuerta: Compuerta,
+}
+
+/// Las compuertas escritas como función del código, cada una con su fórmula. Las
+/// anidadas ya van adentro de la de afuera: se aplican todas de una vez, de atrás
+/// hacia adelante.
+pub fn a_formula(fuente: &str) -> Vec<Arreglo> {
+    analizar(fuente).1
+}
+
+fn analizar(fuente: &str) -> (Result<Vec<Circuito>, Vec<Error>>, Vec<Arreglo>) {
     let (tokens, errores) = tokenizar(fuente);
     if !errores.is_empty() {
-        return Err(errores);
+        return (Err(errores), Vec::new());
     }
     let mut p = Parser {
         fuente,
         tokens,
         i: 0,
+        arreglos: Vec::new(),
     };
-    let mut circuitos = Vec::new();
-    let mut moldes = Vec::new();
-    while p.actual().tipo != Tipo::Fin {
-        if matches!(p.actual().tipo, Tipo::Ident(_)) {
-            moldes.push(p.molde_global().map_err(|e| vec![e])?);
-        } else {
-            circuitos.push(p.circuito().map_err(|e| vec![e])?);
+    let resultado = p.todo();
+    (resultado, p.arreglos)
+}
+
+impl Parser<'_> {
+    fn todo(&mut self) -> Result<Vec<Circuito>, Vec<Error>> {
+        let p = self;
+        let mut circuitos = Vec::new();
+        let mut moldes = Vec::new();
+        while p.actual().tipo != Tipo::Fin {
+            if matches!(p.actual().tipo, Tipo::Ident(_)) {
+                moldes.push(p.molde_global().map_err(|e| vec![e])?);
+            } else {
+                circuitos.push(p.circuito().map_err(|e| vec![e])?);
+            }
         }
+        Ok(unir_moldes(circuitos, moldes))
     }
+}
+
+fn unir_moldes(mut circuitos: Vec<Circuito>, moldes: Vec<Sentencia>) -> Vec<Circuito> {
     // Un molde afuera se ve en todos los circuitos del proyecto, salvo donde
     // un nombre propio del circuito lo tapa
     for c in &mut circuitos {
@@ -205,13 +258,15 @@ pub fn parsear(fuente: &str) -> Result<Vec<Circuito>, Vec<Error>> {
         todas.append(&mut c.sentencias);
         c.sentencias = todas;
     }
-    Ok(circuitos)
+    circuitos
 }
 
 struct Parser<'a> {
     fuente: &'a str,
     tokens: Vec<Token>,
     i: usize,
+    /// Compuertas escritas como función: no detienen el parser, se juntan todas
+    arreglos: Vec<Arreglo>,
 }
 
 impl Parser<'_> {
@@ -587,8 +642,50 @@ impl Parser<'_> {
         })
     }
 
-    /// `A[3]`, `0`, `1`, `split(...)`, `and(expr, ...)` o `Circuito(expr, ...)`
+    /// Fórmula: `A*B + !C ^ D`. De menor a mayor precedencia: `+` (or), `^` (xor),
+    /// `*` (and), `!` (not). Cada operador es la misma compuerta que su función:
+    /// `A + B + C` es `or(A, B, C)`. La raya sobre un grupo es una sola compuerta:
+    /// `!(A * B)` es `nand(A, B)`, `!(A + B)` es `nor` y `!(A ^ B)` es `xnor`.
     fn expr(&mut self) -> Result<Expr, Error> {
+        self.cadena(Tipo::Mas, Compuerta::Or, |p| {
+            p.cadena(Tipo::Circunflejo, Compuerta::Xor, |p| {
+                p.cadena(Tipo::Asterisco, Compuerta::And, Self::negacion)
+            })
+        })
+    }
+
+    /// `a op b op c` → una sola compuerta de n entradas
+    fn cadena(
+        &mut self,
+        operador: Tipo,
+        compuerta: Compuerta,
+        siguiente: fn(&mut Self) -> Result<Expr, Error>,
+    ) -> Result<Expr, Error> {
+        let mut partes = vec![siguiente(self)?];
+        while self.tomar(operador.clone()) {
+            partes.push(siguiente(self)?);
+        }
+        Ok(match partes.len() {
+            1 => partes.remove(0),
+            _ => Expr::Compuerta(compuerta, partes),
+        })
+    }
+
+    fn negacion(&mut self) -> Result<Expr, Error> {
+        if !self.tomar(Tipo::Exclamacion) {
+            return self.factor();
+        }
+        let grupo = self.actual().tipo == Tipo::ParAbre;
+        Ok(match self.negacion()? {
+            Expr::Compuerta(Compuerta::And, p) if grupo => Expr::Compuerta(Compuerta::Nand, p),
+            Expr::Compuerta(Compuerta::Or, p) if grupo => Expr::Compuerta(Compuerta::Nor, p),
+            Expr::Compuerta(Compuerta::Xor, p) if grupo => Expr::Compuerta(Compuerta::Xnor, p),
+            e => Expr::Compuerta(Compuerta::Not, vec![e]),
+        })
+    }
+
+    /// `A[3]`, `0`, `1`, `(fórmula)`, `split(...)`, `buffer(expr)` o `Circuito(expr, ...)`
+    fn factor(&mut self) -> Result<Expr, Error> {
         let t = self.actual().clone();
         match t.tipo {
             Tipo::Ident(_) => {
@@ -696,6 +793,12 @@ impl Parser<'_> {
                 };
                 Ok(Expr::Molde(molde, t.rango.start..cierre.rango.end))
             }
+            Tipo::ParAbre => {
+                self.avanzar();
+                let dentro = self.expr()?;
+                self.esperar(Tipo::ParCierra, "`)`")?;
+                Ok(dentro)
+            }
             Tipo::Entero(v @ (0 | 1)) => {
                 self.avanzar();
                 Ok(Expr::Constante(v == 1))
@@ -710,8 +813,21 @@ impl Parser<'_> {
                 let Some(compuerta) = Compuerta::desde_nombre(texto) else {
                     return Err(self.error("una señal, `0`, `1` o una compuerta"));
                 };
+                let antes = self.i.checked_sub(1).map(|k| self.tokens[k].tipo.clone());
                 self.avanzar();
-                let (args, cierre) = self.argumentos()?;
+                // Como `argumentos`, pero guardando dónde está cada uno
+                self.esperar(Tipo::ParAbre, "`(`")?;
+                let mut args = Vec::new();
+                let mut rangos = Vec::new();
+                loop {
+                    let desde = self.actual().rango.start;
+                    args.push(self.expr()?);
+                    rangos.push(desde..self.tokens[self.i - 1].rango.end);
+                    if !self.tomar(Tipo::Coma) {
+                        break;
+                    }
+                }
+                let cierre = self.esperar(Tipo::ParCierra, "`,` o `)`")?;
                 if !compuerta.entradas_validas(args.len()) {
                     let cuantas = match compuerta {
                         Compuerta::Not | Compuerta::Buffer => "1 entrada",
@@ -723,9 +839,80 @@ impl Parser<'_> {
                         rango: t.rango.start..cierre.rango.end,
                     });
                 }
+                if !matches!(compuerta, Compuerta::Buffer | Compuerta::Tristate) {
+                    let suelta = matches!(antes, Some(Tipo::Igual | Tipo::ParAbre | Tipo::Coma))
+                        && matches!(
+                            self.actual().tipo,
+                            Tipo::PuntoComa | Tipo::ParCierra | Tipo::Coma
+                        );
+                    let rango = t.rango.start..cierre.rango.end;
+                    let formula = self.formula(compuerta, &args, &rangos, suelta);
+                    // La de afuera ya trae adentro las fórmulas de las anidadas
+                    self.arreglos
+                        .retain(|a| !(rango.start <= a.rango.start && a.rango.end <= rango.end));
+                    self.arreglos.push(Arreglo {
+                        rango,
+                        formula,
+                        compuerta,
+                    });
+                }
                 Ok(Expr::Compuerta(compuerta, args))
             }
-            _ => Err(self.error("una señal, `0`, `1` o una compuerta")),
+            _ => Err(self.error("una señal, `0`, `1`, `(`, `!` o una compuerta")),
+        }
+    }
+
+    /// `and(A, or(B, C))` → `A * (B + C)`. `suelta`: la llamada no está dentro de otra
+    /// fórmula (`X = ...;`, un argumento); si lo está, un `A + B` va entre paréntesis.
+    fn formula(
+        &self,
+        compuerta: Compuerta,
+        args: &[Expr],
+        rangos: &[Range<usize>],
+        suelta: bool,
+    ) -> String {
+        use Compuerta::*;
+        // Qué tan fuerte une: un argumento más débil que la compuerta va entre paréntesis
+        let fuerza = |c: Compuerta| match c {
+            Or | Nor => 1,
+            Xor | Xnor => 2,
+            And | Nand => 3,
+            _ => 4,
+        };
+        let propia = fuerza(compuerta);
+        let partes: Vec<String> = args
+            .iter()
+            .zip(rangos)
+            .map(|(a, r)| {
+                // El texto del argumento, con las anidadas ya pasadas a fórmula
+                let mut texto = String::new();
+                let mut k = r.start;
+                let adentro = self
+                    .arreglos
+                    .iter()
+                    .filter(|h| r.start <= h.rango.start && h.rango.end <= r.end);
+                for hecho in adentro {
+                    texto += &self.fuente[k..hecho.rango.start];
+                    texto += &hecho.formula;
+                    k = hecho.rango.end;
+                }
+                texto += &self.fuente[k..r.end];
+                match a {
+                    Expr::Compuerta(c, _) if fuerza(*c) < propia => format!("({texto})"),
+                    _ => texto,
+                }
+            })
+            .collect();
+        let operador = match compuerta {
+            And | Nand => " * ",
+            Or | Nor => " + ",
+            _ => " ^ ",
+        };
+        match compuerta {
+            Not => format!("!{}", partes[0]),
+            Nand | Nor | Xnor => format!("!({})", partes.join(operador)),
+            _ if suelta => partes.join(operador),
+            _ => format!("({})", partes.join(operador)),
         }
     }
 
@@ -758,7 +945,7 @@ mod tests {
 
     #[test]
     fn circuito_con_compuertas_anidadas() {
-        let c = &parsear("circuit Demo { in A, B; out X; X = and(A, not(B), 1); }").unwrap()[0];
+        let c = &parsear("circuit Demo { in A, B; out X; X = A * !B * 1; }").unwrap()[0];
         assert_eq!(c.nombre.texto, "Demo");
         assert_eq!(c.entradas.len(), 2);
         assert_eq!(c.salidas[0].nombre.texto, "X");
@@ -767,6 +954,69 @@ mod tests {
         };
         assert!(matches!(args[1], Expr::Compuerta(Compuerta::Not, _)));
         assert_eq!(args[2], Expr::Constante(true));
+    }
+
+    #[test]
+    fn formulas_con_precedencia() {
+        // La fórmula como funciones, para comparar sin rangos
+        fn texto(e: &Expr) -> String {
+            match e {
+                Expr::Senal(a) => a.nombre.texto.clone(),
+                Expr::Constante(v) => u8::from(*v).to_string(),
+                Expr::Compuerta(c, partes) => {
+                    let partes: Vec<String> = partes.iter().map(texto).collect();
+                    format!("{}({})", c.nombre(), partes.join(", "))
+                }
+                _ => panic!("no es parte de una fórmula"),
+            }
+        }
+        let x = |f: &str| {
+            let c = &parsear(&format!("main {{ X = {f}; }}")).unwrap()[0];
+            texto(asignacion(&c.sentencias[0]).1)
+        };
+        // ! antes que *, * antes que ^, ^ antes que +
+        assert_eq!(
+            x("A * !B + C ^ D * 1"),
+            "or(and(A, not(B)), xor(C, and(D, 1)))"
+        );
+        // Una cadena es una sola compuerta; los paréntesis agrupan
+        assert_eq!(x("A + B + C"), "or(A, B, C)");
+        // La raya sobre un grupo es una sola compuerta; sobre una señal o una función, un not
+        assert_eq!(x("!(A + B) * C"), "and(nor(A, B), C)");
+        assert_eq!(x("!(A * B * C)"), "nand(A, B, C)");
+        assert_eq!(x("!(A ^ B)"), "xnor(A, B)");
+        assert_eq!(x("!(!(A + B) + !(C + D))"), "nor(nor(A, B), nor(C, D))");
+        assert_eq!(x("!(A * B + C)"), "nor(and(A, B), C)");
+        assert_eq!(x("!(A)"), "not(A)");
+        // Se mezcla con las funciones
+        assert_eq!(x("!(A * B) + !!C"), "or(nand(A, B), not(not(C)))");
+        assert!(error("main { X = A * ; }").contains("se esperaba una señal"));
+        assert!(error("main { X = (A + B; }").contains("`)`"));
+    }
+
+    #[test]
+    fn las_funciones_se_pasan_a_formula() {
+        assert_eq!(
+            error("main { X = and(A, B); }"),
+            "`and(...)` ya no se usa: escribe `A * B`"
+        );
+        // Todas a la vez: las anidadas van dentro de la de afuera, con los paréntesis
+        // que pide la precedencia
+        let fuente = "main { X = or(and(A, not(B)), C) * D; Y = not(and(A, B)); \
+                      Z = nand(or(A, B), C); W = Circ(xor(A, B)); V = buffer(nor(A, B)); }";
+        let arreglos = a_formula(fuente);
+        assert_eq!(arreglos.len(), 5);
+        assert_eq!(parsear(fuente).unwrap_err().len(), 5);
+        let mut nuevo = fuente.to_string();
+        for a in arreglos.iter().rev() {
+            nuevo.replace_range(a.rango.clone(), &a.formula);
+        }
+        assert_eq!(
+            nuevo,
+            "main { X = (A * !B + C) * D; Y = !(A * B); \
+             Z = !((A + B) * C); W = Circ(A ^ B); V = buffer(!(A + B)); }"
+        );
+        assert!(parsear(&nuevo).is_ok());
     }
 
     #[test]
@@ -823,12 +1073,12 @@ mod tests {
             "se esperaba `,` o `;`, pero hay el final del archivo"
         );
         assert_eq!(
-            error("main { X = not(A, B); }"),
-            "`not` lleva 1 entrada, pero tiene 2"
+            error("main { X = buffer(A, B); }"),
+            "`buffer` lleva 1 entrada, pero tiene 2"
         );
         assert_eq!(
-            error("main { X = and(A); }"),
-            "`and` lleva 2 o más entradas, pero tiene 1"
+            error("main { X = tristate(A); }"),
+            "`tristate` lleva 2 entradas (dato, habilitar), pero tiene 1"
         );
         assert_eq!(
             error("main { X = 2; }"),
@@ -859,7 +1109,7 @@ mod tests {
             "se esperaba `.size(bits de dirección, bits de dato)`, pero hay `tamano`"
         );
         assert_eq!(
-            error("X = and(A, B); main { }"),
+            error("X = A * B; main { }"),
             "fuera de un circuito solo van moldes de memoria, como `R = ram.size(4, 8);`; lo demás va dentro de `circuit Nombre { ... }`"
         );
         assert_eq!(

@@ -10,11 +10,11 @@ fn errores(fuente: &str) -> Vec<String> {
 }
 
 const MEDIO_SUMADOR: &str =
-    "circuit MedioSumador { in A, B; out Suma, Acarreo; Suma = xor(A, B); Acarreo = and(A, B); }";
+    "circuit MedioSumador { in A, B; out Suma, Acarreo; Suma = A ^ B; Acarreo = A * B; }";
 
 const SUMADOR_4: &str = "
     circuit FullAdder { in A, B, Cin; out Sum, Cout;
-        Sum = xor(A, B, Cin); Cout = or(and(A, B), and(Cin, xor(A, B))); }
+        Sum = A ^ B ^ Cin; Cout = A * B + Cin * (A ^ B); }
     circuit Adder4 {
         in A[4], B[4], Cin; out S[4], Cout;
         FullAdder fa[4];
@@ -26,18 +26,18 @@ const SUMADOR_4: &str = "
 
 #[test]
 fn conecta_en_cualquier_orden_y_con_realimentacion() {
-    let red = compilar("circuit FF { in S, R; out Q; Q = nor(R, Qn); Qn = nor(S, Q); }").unwrap();
+    let red = compilar("circuit FF { in S, R; out Q; Q = !(R + Qn); Qn = !(S + Q); }").unwrap();
     // S, R, nor de Q, nor de Qn, salida Q
     assert_eq!(red.nodos.len(), 5);
-    assert_eq!(red.nodos[2].entradas, [1, 3]); // Q = nor(R, Qn)
-    assert_eq!(red.nodos[3].entradas, [0, 2]); // Qn = nor(S, Q)
+    assert_eq!(red.nodos[2].entradas, [1, 3]); // Q = !(R + Qn)
+    assert_eq!(red.nodos[3].entradas, [0, 2]); // Qn = !(S + Q)
     assert_eq!(red.nodos[4].entradas, [2]);
 }
 
 #[test]
 fn errores_de_conexion() {
     assert_eq!(
-        errores("main { in A, A; out X, Y; X = and(A, B); A = 1; X = 0; X = 1; }"),
+        errores("main { in A, A; out X, Y; X = A * B; A = 1; X = 0; X = 1; }"),
         [
             "`A` está declarada dos veces",
             "`B` no existe: declárala con `in` o asígnale un valor",
@@ -61,7 +61,7 @@ fn instancias_se_aplanan() {
             m1 = MedioSumador(A, B);
             m2 = MedioSumador(m1.Suma, Cin);
             S = m2.Suma;
-            Cout = or(m1.Acarreo, m2.Acarreo);
+            Cout = m1.Acarreo + m2.Acarreo;
         }}"
     );
     let red = compilar(&fuente).unwrap();
@@ -90,7 +90,7 @@ fn instancias_se_aplanan() {
 #[test]
 fn sugerencias_por_nombre_parecido() {
     assert_eq!(
-        errores("main { in Entrada; out X; X = not(Entrda); }"),
+        errores("main { in Entrada; out X; X = !Entrda; }"),
         ["`Entrda` no existe; ¿quisiste decir `Entrada`?"]
     );
     assert_eq!(
@@ -107,7 +107,7 @@ fn sugerencias_por_nombre_parecido() {
     );
     // Nada parecido: el mensaje de siempre
     assert_eq!(
-        errores("main { in A; out X; X = not(Zeta); }"),
+        errores("main { in A; out X; X = !Zeta; }"),
         ["`Zeta` no existe: declárala con `in` o asígnale un valor"]
     );
 }
@@ -126,7 +126,7 @@ fn errores_de_instancias() {
     );
     assert_eq!(
         errores(
-            "circuit D { in Q[2]; out S; S = and(Q[0], Q[1]); }
+            "circuit D { in Q[2]; out S; S = Q[0] * Q[1]; }
              main { in A, B; out X; d = D(A, B); X = d.S; }"
         ),
         [
@@ -142,7 +142,7 @@ fn errores_de_instancias() {
         ["`m` es un circuito, no una señal: usa una de sus salidas, como `m.Salida`"]
     );
     assert_eq!(
-        con("out X; X = and(MedioSumador(1, 0), 1);"),
+        con("out X; X = MedioSumador(1, 0) * 1;"),
         [
             "`MedioSumador(...)` crea un circuito: asígnalo a un nombre (`m = MedioSumador(...);`) y usa sus salidas con `m.Salida`"
         ]
@@ -159,7 +159,7 @@ fn errores_de_instancias() {
 fn buses_bit_a_bit_y_unir() {
     let red = compilar(
         "circuit N { in A[4], B[4], E; out X[4], Y[4], Z[2];
-         X = and(A, B); Y = and(A, E); Z = split.izquierda(B[0], A[3]); }",
+         X = A * B; Y = A * E; Z = split.izquierda(B[0], A[3]); }",
     )
     .unwrap();
     let nombres: Vec<&str> = red
@@ -176,9 +176,9 @@ fn buses_bit_a_bit_y_unir() {
     );
     // 9 entradas, 4 + 4 compuertas, 2 buffers del split, 10 salidas
     assert_eq!(red.nodos.len(), 9 + 8 + 2 + 10);
-    assert_eq!(red.nodos[9].entradas, [0, 4]); // X[0] = and(A[0], B[0])
+    assert_eq!(red.nodos[9].entradas, [0, 4]); // X[0] = A[0] * B[0]
     assert_eq!(red.nodos[9].nombre, "X[0]");
-    assert_eq!(red.nodos[16].entradas, [3, 8]); // Y[3] = and(A[3], E)
+    assert_eq!(red.nodos[16].entradas, [3, 8]); // Y[3] = A[3] * E
     // split.izquierda(B[0], A[3]): el primero es el bit 0; cada bit pasa por un buffer de la caja
     let caja = &red.instancias[0];
     assert_eq!(caja.split, Some(super::Split::Junta));
@@ -214,7 +214,7 @@ fn arreglos_y_for() {
     assert_eq!(salidas, 5);
     // Señales internas: el ancho sale de lo que se asigna
     assert!(
-        compilar("circuit T { in A[4]; out X[4]; t = not(A); u[1] = A[0]; u[0] = 1; X = split.izquierda(u, t[2..3]); }")
+        compilar("circuit T { in A[4]; out X[4]; t = !A; u[1] = A[0]; u[0] = 1; X = split.izquierda(u, t[2..3]); }")
             .is_ok()
     );
 }
@@ -227,7 +227,7 @@ fn memorias_visores_y_tristate() {
              X = R(A);
              M = ram.size(1, 8);
              Q = M(E, split.izquierda(D, D, D, D, D, D, D, D), B, CLK);
-             Y = tristate(D, E); Y = tristate(B, not(E)); Y = tristate(CLK, 0);
+             Y = tristate(D, E); Y = tristate(B, !E); Y = tristate(CLK, 0);
              led L(Y); display7 S(X, Q[0..3]); }",
     )
     .unwrap();
@@ -293,7 +293,7 @@ fn errores_de_memorias_y_visores() {
         ["`r` es una señal, no un circuito: úsala sin punto, como `r` o `r[0]`"]
     );
     assert_eq!(
-        con("out X; X = and(rom.size(2, 1), B);"),
+        con("out X; X = rom.size(2, 1) * B;"),
         [
             "un molde de memoria se guarda en un nombre (`R = rom.size(...);`) y se usa con `R(dirección)`"
         ]
@@ -324,7 +324,7 @@ fn errores_de_memorias_y_visores() {
         ["`X` ya tiene un valor: cada señal se asigna una sola vez"]
     );
     assert_eq!(
-        con("out X; X = not(B); X = tristate(B, B);"),
+        con("out X; X = !B; X = tristate(B, B);"),
         ["`X` ya tiene un valor: solo varios `tristate` pueden manejar la misma señal"]
     );
 }
@@ -337,8 +337,10 @@ fn errores_de_buses() {
     );
 
     assert_eq!(
-        errores("main { in A[4], B[2]; out X[4]; X = and(A, B); }"),
-        ["las entradas de `and` deben tener el mismo ancho (o 1 bit): hay de 4 bits y de 2 bits"]
+        errores("main { in A[4], B[2]; out X[4]; X = A * B; }"),
+        [
+            "las entradas de `*` (and) deben tener el mismo ancho (o 1 bit): hay de 4 bits y de 2 bits"
+        ]
     );
     assert_eq!(
         errores("main { in A[4]; out X; X = A; }"),
@@ -375,7 +377,7 @@ fn errores_de_buses() {
 #[test]
 fn un_circuito_exageradamente_grande_se_corta_a_tiempo() {
     // Cada nivel usa dos veces al anterior: 2^30 compuertas si nada lo parara
-    let mut fuente = "circuit C0 { in A; out X; X = not(A); }".to_string();
+    let mut fuente = "circuit C0 { in A; out X; X = !A; }".to_string();
     for i in 1..=30 {
         let p = i - 1;
         fuente += &format!("circuit C{i} {{ in A; out X; a = C{p}(A); b = C{p}(a.X); X = b.X; }}");
@@ -383,7 +385,7 @@ fn un_circuito_exageradamente_grande_se_corta_a_tiempo() {
     let demasiado = |e: &Vec<String>| e.iter().any(|m| m.contains("demasiado grande"));
     assert!(demasiado(&errores(&fuente)));
     // Lo mismo con circuitos de puros cables, que no crean ningún nodo
-    let cables = fuente.replace("X = not(A);", "X = A;");
+    let cables = fuente.replace("X = !A;", "X = A;");
     assert!(demasiado(&errores(&cables)));
     // `for` anidados: 1024^3 vueltas
     let anidados = "main { in A; out X; X = A;

@@ -3,6 +3,8 @@
 use super::*;
 
 /// Colores de un tema. Hay dos: CLARO (pastel de index.html) y OSCURO.
+/// Los de texto contrastan al menos 4,5:1 con `panel` y `codigo` (WCAG AA); `uno` y
+/// `lavanda` son de cables y bordes, al menos 3:1.
 pub(super) struct Paleta {
     pub(super) fondo: Color32,
     pub(super) panel: Color32,
@@ -33,10 +35,10 @@ pub(super) const CLARO: Paleta = Paleta {
     fondo: Color32::from_rgb(0xf8, 0xf8, 0xf5),
     panel: Color32::WHITE,
     tinta: Color32::from_rgb(0x29, 0x2b, 0x2a),
-    tenue: Color32::from_rgb(0x7f, 0x82, 0x7e),
+    tenue: Color32::from_rgb(0x66, 0x69, 0x64),
     linea: Color32::from_rgb(0xe5, 0xe6, 0xe1),
     suave: Color32::from_rgb(0xf2, 0xf3, 0xef),
-    lavanda: Color32::from_rgb(0xa9, 0x94, 0xd2),
+    lavanda: Color32::from_rgb(0x8d, 0x74, 0xc2),
     lavanda_fondo: Color32::from_rgb(0xf0, 0xeb, 0xf8),
     salvia_fondo: Color32::from_rgb(0xe6, 0xee, 0xe7),
     salvia_borde: Color32::from_rgb(0xd7, 0xe4, 0xd9),
@@ -44,12 +46,12 @@ pub(super) const CLARO: Paleta = Paleta {
     codigo: Color32::from_rgb(0xfb, 0xfb, 0xf9),
     // rgba(67, 76, 69, 0.075)
     puntos: Color32::from_rgba_premultiplied(5, 6, 5, 19),
-    uno: Color32::from_rgb(0x4f, 0xa5, 0x60),
+    uno: Color32::from_rgb(0x3a, 0x8f, 0x4c),
     // Colores de lirios: lila, rosa, lirio tigre (naranja) y tallo (verde)
-    clave: Color32::from_rgb(0x86, 0x58, 0xc0),
-    componente: Color32::from_rgb(0xc2, 0x4f, 0x80),
-    numero: Color32::from_rgb(0xc8, 0x6e, 0x1e),
-    comentario: Color32::from_rgb(0x7d, 0x98, 0x74),
+    clave: Color32::from_rgb(0x76, 0x46, 0xb0),
+    componente: Color32::from_rgb(0xab, 0x3c, 0x6c),
+    numero: Color32::from_rgb(0x9e, 0x54, 0x10),
+    comentario: Color32::from_rgb(0x5b, 0x76, 0x53),
     error: Color32::from_rgb(0xc4, 0x3d, 0x33),
 };
 
@@ -58,7 +60,7 @@ pub(super) const OSCURO: Paleta = Paleta {
     fondo: Color32::from_rgb(0x1d, 0x20, 0x1e),
     panel: Color32::from_rgb(0x25, 0x28, 0x26),
     tinta: Color32::from_rgb(0xe3, 0xe5, 0xe0),
-    tenue: Color32::from_rgb(0x92, 0x97, 0x90),
+    tenue: Color32::from_rgb(0xa3, 0xa8, 0xa1),
     linea: Color32::from_rgb(0x36, 0x3a, 0x37),
     suave: Color32::from_rgb(0x2e, 0x32, 0x2f),
     lavanda: Color32::from_rgb(0xb9, 0xa6, 0xe2),
@@ -73,7 +75,7 @@ pub(super) const OSCURO: Paleta = Paleta {
     clave: Color32::from_rgb(0xc9, 0xa8, 0xf0),
     componente: Color32::from_rgb(0xf0, 0xa0, 0xc4),
     numero: Color32::from_rgb(0xf2, 0xb4, 0x7a),
-    comentario: Color32::from_rgb(0x84, 0x9c, 0x7e),
+    comentario: Color32::from_rgb(0x9a, 0xb2, 0x94),
     error: Color32::from_rgb(0xf0, 0x7c, 0x70),
 };
 
@@ -108,6 +110,8 @@ pub fn estilo(ctx: &egui::Context) {
             v.window_stroke = Stroke::new(1.0, c.linea);
             v.extreme_bg_color = c.codigo;
             v.override_text_color = Some(c.tinta);
+            // Por defecto egui aclara la tinta a la mitad y queda bajo 4,5:1
+            v.weak_text_color = Some(c.tenue);
             v.selection.bg_fill = c.lavanda_fondo;
             v.selection.stroke = Stroke::new(1.0, c.lavanda);
             v.widgets.noninteractive.bg_stroke = Stroke::new(1.0, c.linea);
@@ -157,8 +161,280 @@ pub(super) fn zigzag(p: &egui::Painter, x0: f32, x1: f32, y: f32, color: Color32
     p.add(Shape::line(puntos, Stroke::new(1.0, color)));
 }
 
-/// El código con un color por tipo de token, para el editor
-pub(super) fn colorear(codigo: &str, fuente: &FontId, c: &Paleta) -> egui::text::LayoutJob {
+/// Tamaño de la letra del editor de código
+pub(super) const TAMANO_CODIGO: f32 = 15.0;
+/// Distancia entre dos rayas anidadas
+pub(super) const SEPARACION_RAYAS: f32 = 3.0;
+
+/// Espacio sobre el texto de una línea con `n` rayas anidadas (igual abajo: egui lo reparte)
+pub(super) fn margen_rayas(n: usize) -> f32 {
+    2.0 + SEPARACION_RAYAS * n.saturating_sub(1) as f32
+}
+
+/// Una raya de negación sobre los bytes `rango`; nivel 1 es la más baja
+#[derive(Clone)]
+pub(super) struct Raya {
+    pub(super) rango: std::ops::Range<usize>,
+    pub(super) nivel: usize,
+}
+
+/// Rayas de `!A` y `!( ... )` fuera de la línea `crudo`, y los bytes que se esconden
+/// (el `!` y los paréntesis del grupo). Solo con tokens: funciona aunque haya errores.
+pub(super) fn rayas(
+    codigo: &str,
+    crudo: Option<&std::ops::Range<usize>>,
+) -> (Vec<Raya>, Vec<usize>) {
+    use logicsm_core::lexer::{Tipo as T, Token, tokenizar};
+    let t = tokenizar(codigo).0;
+    // Índice del token que cierra el que abre en `i`
+    fn cierre(t: &[Token], i: usize) -> Option<usize> {
+        let mut nivel = 0i32;
+        for (k, x) in t.iter().enumerate().skip(i) {
+            match x.tipo {
+                T::ParAbre | T::CorAbre => nivel += 1,
+                T::ParCierra | T::CorCierra => nivel -= 1,
+                _ => {}
+            }
+            if nivel == 0 {
+                return Some(k);
+            }
+        }
+        None
+    }
+    // Último token de lo que niega un `!`: `A[3]`, `m.Q`, `buffer(A)`, `( ... )`, `!A`
+    fn fin(t: &[Token], i: usize) -> Option<usize> {
+        match t.get(i)?.tipo {
+            T::Exclamacion => fin(t, i + 1),
+            T::ParAbre => cierre(t, i),
+            T::Entero(_) => Some(i),
+            T::Ident(_) | T::Reservada(_) => {
+                let mut j = i;
+                loop {
+                    match t.get(j + 1).map(|x| &x.tipo) {
+                        Some(T::CorAbre | T::ParAbre) => j = cierre(t, j + 1)?,
+                        Some(T::Punto)
+                            if matches!(t.get(j + 2).map(|x| &x.tipo), Some(T::Ident(_))) =>
+                        {
+                            j += 2
+                        }
+                        _ => return Some(j),
+                    }
+                }
+            }
+            _ => None,
+        }
+    }
+    // (todo lo escrito, lo que cubre la raya, bytes escondidos)
+    let mut hechas: Vec<(std::ops::Range<usize>, std::ops::Range<usize>, Vec<usize>)> = Vec::new();
+    for (k, x) in t.iter().enumerate() {
+        if x.tipo != T::Exclamacion {
+            continue;
+        }
+        let Some(f) = fin(&t, k + 1) else { continue };
+        let todo = x.rango.start..t[f].rango.end;
+        if crudo.is_some_and(|l| todo.start < l.end && todo.end > l.start) {
+            continue;
+        }
+        if t[k + 1].tipo == T::ParAbre && f > k + 2 {
+            let cubre = t[k + 2].rango.start..t[f - 1].rango.end;
+            hechas.push((
+                todo,
+                cubre,
+                vec![x.rango.start, t[k + 1].rango.start, t[f].rango.start],
+            ));
+        } else {
+            hechas.push((
+                todo,
+                t[k + 1].rango.start..t[f].rango.end,
+                vec![x.rango.start],
+            ));
+        }
+    }
+    // Nivel: uno más que la raya más alta que tiene adentro
+    hechas.sort_by_key(|(todo, ..)| todo.len());
+    let mut niveles: Vec<usize> = Vec::new();
+    for (i, (todo, ..)) in hechas.iter().enumerate() {
+        let adentro = (0..i)
+            .filter(|&j| todo.start <= hechas[j].0.start && hechas[j].0.end <= todo.end)
+            .map(|j| niveles[j])
+            .max()
+            .unwrap_or(0);
+        niveles.push(adentro + 1);
+    }
+    let mut lista = Vec::new();
+    let mut ocultos = Vec::new();
+    for ((_, rango, escondidos), nivel) in hechas.into_iter().zip(niveles) {
+        lista.push(Raya { rango, nivel });
+        ocultos.extend(escondidos);
+    }
+    (lista, ocultos)
+}
+
+/// Pinta las rayas de negación sobre un texto ya dibujado (`galley` puesto en `origen`)
+#[allow(clippy::too_many_arguments)]
+pub(super) fn pintar_rayas(
+    p: &egui::Painter,
+    galley: &egui::Galley,
+    origen: Vec2,
+    texto: &str,
+    rayas: &[Raya],
+    alto_fuente: f32,
+    digito: f32,
+    color: Color32,
+) {
+    for raya in rayas {
+        let (Some(dentro), Some(antes)) =
+            (texto.get(raya.rango.clone()), texto.get(..raya.rango.start))
+        else {
+            continue;
+        };
+        let desde = antes.chars().count();
+        // Un tramo por fila (una expresión larga se parte): (arriba, alto, desde x, hasta x)
+        let mut tramos: Vec<(f32, f32, f32, f32)> = Vec::new();
+        for k in 0..dentro.chars().count() {
+            let r = galley.pos_from_cursor(egui::text::CCursor::new(desde + k));
+            match tramos.last_mut() {
+                Some((arriba, _, _, hasta)) if *arriba == r.top() => *hasta = r.left() + digito,
+                _ => tramos.push((r.top(), r.height(), r.left(), r.left() + digito)),
+            }
+        }
+        for (arriba, alto, x0, x1) in tramos {
+            // Nivel 1 justo sobre las letras; cada nivel, más arriba
+            let letras = arriba + (alto - alto_fuente) / 2.0;
+            let y = letras + 1.0 - SEPARACION_RAYAS * (raya.nivel - 1) as f32;
+            p.hline(
+                (x0 + origen.x)..=(x1 + origen.x),
+                y + origen.y,
+                Stroke::new(1.6, color),
+            );
+        }
+    }
+}
+
+/// Ver → Versión extendida: (byte donde empieza la sentencia, `≡ fórmula`) de cada
+/// asignación con XOR, NAND, NOR o XNOR, armadas solo con AND, OR y NOT
+pub(super) fn pistas(
+    circuitos: &[logicsm_core::parser::Circuito],
+    fuente: &str,
+) -> Vec<(usize, String)> {
+    use logicsm_core::parser::Sentencia;
+    fn recorrer(sentencias: &[Sentencia], fuente: &str, lista: &mut Vec<(usize, String)>) {
+        for s in sentencias {
+            match s {
+                Sentencia::Asignar(a, e) if desarma(e) => {
+                    lista.push((
+                        a.nombre.rango.start,
+                        format!("≡ {}", extendida(e, fuente, 0)),
+                    ));
+                }
+                Sentencia::For { cuerpo, .. } => recorrer(cuerpo, fuente, lista),
+                _ => {}
+            }
+        }
+    }
+    let mut lista = Vec::new();
+    for c in circuitos {
+        recorrer(&c.sentencias, fuente, &mut lista);
+    }
+    lista
+}
+
+/// ¿Tiene algo que la versión extendida cambia?
+fn desarma(e: &logicsm_core::parser::Expr) -> bool {
+    use logicsm_core::parser::Expr;
+    match e {
+        Expr::Compuerta(c, p) => {
+            matches!(c, Compuerta::Nand | Compuerta::Nor)
+                || (matches!(c, Compuerta::Xor | Compuerta::Xnor) && p.len() == 2)
+                || p.iter().any(desarma)
+        }
+        Expr::Instancia(_, p) => p.iter().any(desarma),
+        _ => false,
+    }
+}
+
+/// La fórmula con solo AND, OR y NOT. `contexto`: qué tan fuerte une lo de afuera
+/// (1 `+`, 2 `^`, 3 `*`, 4 `!`); si une más que esto, va entre paréntesis.
+/// ponytail: XOR y XNOR de 3 o más entradas quedan con `^` (desarmados crecen al doble por entrada)
+fn extendida(e: &logicsm_core::parser::Expr, f: &str, contexto: u8) -> String {
+    use Compuerta::*;
+    use logicsm_core::parser::Expr;
+    let unir = |partes: Vec<String>, operador: &str, fuerza: u8| {
+        let texto = partes.join(operador);
+        if fuerza < contexto {
+            format!("({texto})")
+        } else {
+            texto
+        }
+    };
+    let todas = |p: &[Expr], fuerza: u8| -> Vec<String> {
+        p.iter().map(|x| extendida(x, f, fuerza)).collect()
+    };
+    let negar = |x: &Expr| format!("!{}", extendida(x, f, 4));
+    match e {
+        Expr::Senal(a) => {
+            let fin = match &a.miembro {
+                Some((n, i)) => i.as_ref().map_or(n.rango.end, |i| i.rango.end),
+                None => a
+                    .indice
+                    .as_ref()
+                    .map_or(a.nombre.rango.end, |i| i.rango.end),
+            };
+            f[a.nombre.rango.start..fin].to_string()
+        }
+        Expr::Constante(v) => u8::from(*v).to_string(),
+        Expr::Split(_, _, r) | Expr::Molde(_, r) => f[r.clone()].to_string(),
+        Expr::Instancia(n, p) => format!("{}({})", n.texto, todas(p, 0).join(", ")),
+        Expr::Compuerta(c, p) => match c {
+            And => unir(todas(p, 3), " * ", 3),
+            Or => unir(todas(p, 1), " + ", 1),
+            Not => negar(&p[0]),
+            // De Morgan
+            Nand => unir(p.iter().map(negar).collect(), " + ", 1),
+            Nor => unir(p.iter().map(negar).collect(), " * ", 3),
+            Xor if p.len() == 2 => {
+                let (a, b) = (extendida(&p[0], f, 3), extendida(&p[1], f, 3));
+                unir(
+                    vec![
+                        format!("{a} * {}", negar(&p[1])),
+                        format!("{} * {b}", negar(&p[0])),
+                    ],
+                    " + ",
+                    1,
+                )
+            }
+            Xnor if p.len() == 2 => {
+                let (a, b) = (extendida(&p[0], f, 3), extendida(&p[1], f, 3));
+                unir(
+                    vec![
+                        format!("{a} * {b}"),
+                        format!("{} * {}", negar(&p[0]), negar(&p[1])),
+                    ],
+                    " + ",
+                    1,
+                )
+            }
+            Xor => unir(todas(p, 2), " ^ ", 2),
+            Xnor => format!("!({})", todas(p, 2).join(" ^ ")),
+            Buffer => format!("buffer({})", extendida(&p[0], f, 0)),
+            Tristate => format!("tristate({})", todas(p, 0).join(", ")),
+        },
+    }
+}
+
+/// El código con un color por tipo de token, para el editor. Fuera de la línea `crudo`
+/// (la del cursor) se ve en álgebra: `*` → `•`, `^` → `⊕` (más grandes, igual que `+`) y
+/// sin los `ocultos` (las rayas se pintan aparte). Cada cambio es de un carácter por otro,
+/// así el cursor no se corre. Cada línea crece según cuántas rayas anidadas tiene.
+pub(super) fn colorear(
+    codigo: &str,
+    fuente: &FontId,
+    c: &Paleta,
+    crudo: Option<&std::ops::Range<usize>>,
+    rayas: &[Raya],
+    ocultos: &[usize],
+    alto_fuente: f32,
+) -> egui::text::LayoutJob {
     use logicsm_core::lexer::{Reservada as R, Tipo as T, resaltar};
     let (tokens, errores) = resaltar(codigo);
     let mut tramos: Vec<(std::ops::Range<usize>, Color32)> = tokens
@@ -170,6 +446,7 @@ pub(super) fn colorear(codigo: &str, fuente: &FontId, c: &Paleta) -> egui::text:
                 T::Entero(_) | T::Texto(_) => c.numero,
                 T::Comentario => c.comentario,
                 T::Ident(_) => c.tinta,
+                T::Mas | T::Asterisco | T::Circunflejo | T::Exclamacion => c.componente,
                 _ => c.tenue,
             };
             (t.rango.clone(), color)
@@ -179,10 +456,43 @@ pub(super) fn colorear(codigo: &str, fuente: &FontId, c: &Paleta) -> egui::text:
     // Estable: un comentario sin cerrar es token y error a la vez, y gana el token
     tramos.sort_by_key(|(r, _)| r.start);
 
+    // Rayas anidadas de cada línea
+    let inicios: Vec<usize> = std::iter::once(0)
+        .chain(codigo.match_indices('\n').map(|(k, _)| k + 1))
+        .collect();
+    let linea_de = |byte: usize| inicios.partition_point(|&i| i <= byte) - 1;
+    let mut niveles = vec![0; inicios.len()];
+    for r in rayas {
+        for n in &mut niveles[linea_de(r.rango.start)..=linea_de(r.rango.end.saturating_sub(1))] {
+            *n = (*n).max(r.nivel);
+        }
+    }
+    let grande = FontId::new(fuente.size * 1.2, fuente.family.clone());
+
     let mut trabajo = egui::text::LayoutJob::default();
-    let mut agregar = |desde: usize, hasta: usize, color| {
-        let formato = egui::TextFormat::simple(fuente.clone(), color);
-        trabajo.append(&codigo[desde..hasta], 0.0, formato);
+    let mut agregar = |desde: usize, hasta: usize, mut color| {
+        let mut texto = &codigo[desde..hasta];
+        let mut letra = fuente;
+        if !crudo.is_some_and(|l| l.start <= desde && desde < l.end) {
+            (texto, letra) = match texto {
+                "*" => ("•", &grande),
+                "^" => ("⊕", &grande),
+                "+" => ("+", &grande),
+                otro => (otro, fuente),
+            };
+            if ocultos.contains(&desde) {
+                color = Color32::TRANSPARENT;
+            }
+        }
+        // Por línea: los espacios entre tokens pueden cruzar un salto de línea
+        let mut k = desde;
+        for pedazo in texto.split_inclusive('\n') {
+            let mut formato = egui::TextFormat::simple(letra.clone(), color);
+            let margen = margen_rayas(niveles[linea_de(k)]);
+            formato.line_height = Some(alto_fuente + 2.0 * margen);
+            trabajo.append(pedazo, 0.0, formato);
+            k += pedazo.len();
+        }
     };
     let mut fin = 0;
     for (r, color) in tramos {
@@ -216,13 +526,9 @@ pub(super) fn filas_chicas(ui: &mut egui::Ui) {
     *alto = alto.min(30.0);
 }
 
-/// "0,5 Hz", "10 Hz"
-pub(super) fn hz(f: f64) -> String {
-    format!("{f} Hz").replace('.', ",")
-}
-
 /// Encabezado de 38 px con línea inferior, para el editor y el lienzo
-pub(super) fn cabecera(ui: &mut egui::Ui, texto: &str) {
+/// Devuelve el lugar libre de la cabecera a la derecha del título (para poner controles)
+pub(super) fn cabecera(ui: &mut egui::Ui, texto: &str) -> Rect {
     let c = paleta(ui);
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 38.0), Sense::hover());
     let p = ui.painter();
@@ -231,13 +537,14 @@ pub(super) fn cabecera(ui: &mut egui::Ui, texto: &str) {
         [rect.left_bottom(), rect.right_bottom()],
         Stroke::new(1.0, c.linea),
     );
-    p.text(
+    let titulo = p.text(
         pos2(rect.left() + 13.0, rect.center().y),
         Align2::LEFT_CENTER,
         texto,
         FontId::proportional(12.0),
         c.tinta,
     );
+    Rect::from_min_max(pos2(titulo.right() + 14.0, rect.top()), rect.right_bottom())
 }
 
 pub(super) enum Lado {

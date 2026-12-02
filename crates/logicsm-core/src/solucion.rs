@@ -167,21 +167,19 @@ fn expresion(entradas: &[String], suma: &[Producto]) -> String {
             .zip(p)
             .filter_map(|(e, v)| match v {
                 Some(true) => Some(e.clone()),
-                Some(false) => Some(format!("not({e})")),
+                Some(false) => Some(format!("!{e}")),
                 None => None,
             })
             .collect();
         match literales.len() {
             0 => "1".to_string(),
-            1 => literales[0].clone(),
-            _ => format!("and({})", literales.join(", ")),
+            _ => literales.join(" * "),
         }
     };
     let terminos: Vec<String> = suma.iter().map(producto).collect();
     match terminos.len() {
         0 => "0".to_string(),
-        1 => terminos[0].clone(),
-        _ => format!("or({})", terminos.join(", ")),
+        _ => terminos.join(" + "),
     }
 }
 
@@ -195,17 +193,11 @@ mod tests {
         let p = minimizar(2, &[1, 2], &[]);
         assert_eq!(p.len(), 2);
         let entradas = ["A".to_string(), "B".to_string()];
-        assert_eq!(
-            expresion(&entradas, &p),
-            "or(and(not(A), B), and(A, not(B)))"
-        );
-        // Nunca 1, siempre 1, y una fila libre que permite simplificar: A or B
+        assert_eq!(expresion(&entradas, &p), "!A * B + A * !B");
+        // Nunca 1, siempre 1, y una fila libre que permite simplificar: A + B
         assert_eq!(expresion(&entradas, &minimizar(2, &[], &[])), "0");
         assert_eq!(expresion(&entradas, &minimizar(2, &[0, 1, 2, 3], &[])), "1");
-        assert_eq!(
-            expresion(&entradas, &minimizar(2, &[1, 2], &[3])),
-            "or(B, A)"
-        );
+        assert_eq!(expresion(&entradas, &minimizar(2, &[1, 2], &[3])), "B + A");
     }
 
     #[test]

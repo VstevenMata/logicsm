@@ -2,7 +2,7 @@
 
 Especificación del lenguaje, del simulador y de la arquitectura. Para instalar la app, ver el [README](../README.md).
 
-Lenguaje de programación y entorno de desarrollo de escritorio para **diseñar, visualizar y simular circuitos digitales**.
+Lenguaje de programación y entorno de desarrollo (escritorio, navegador y celular) para **diseñar, visualizar y simular circuitos digitales**.
 
 Inspirado en LogicCircuit, pero con una diferencia clave: los circuitos y componentes se **escriben en código**, y la aplicación dibuja y simula el circuito automáticamente.
 
@@ -25,17 +25,35 @@ Que un estudiante pueda:
 
 Sintaxis estilo C++ (llaves y `;`), pero con muy pocas reglas.
 
-### Compuertas: se usan directo
+### Compuertas: en fórmula
 
-Cada llamada es una compuerta nueva e independiente. El número de entradas sale de los argumentos.
+Se escriben como en el álgebra de Boole. Cada operador es una compuerta nueva e independiente:
+
+| Se teclea  | El editor muestra       | Compuerta |
+|------------|-------------------------|-----------|
+| `A * B`    | A • B                   | AND       |
+| `A + B`    | A + B                   | OR        |
+| `A ^ B`    | A ⊕ B                   | XOR       |
+| `!A`       | A con raya arriba       | NOT       |
+| `!(A * B)` | raya sobre A • B        | NAND      |
+| `!(A + B)` | raya sobre A + B        | NOR       |
+| `!(A ^ B)` | raya sobre A ⊕ B        | XNOR      |
+
+- Precedencia, de mayor a menor: `!`, `*`, `^`, `+`. Los paréntesis agrupan.
+- Una cadena del mismo operador es **una sola** compuerta: `A + B + C` es un OR de 3 entradas y `!(A + B + C)` un NOR de 3.
+- La raya sobre un grupo es la compuerta negada de lo que haya adentro: `!(A * B + C)` es un NOR entre `A * B` y `C`. Sobre una señal es un NOT: `!A`, `!(A)`, `!m.Q`. Para un AND y un NOT separados se usa una señal intermedia: `p = A * B; Y = !p;`.
+- **Vista en álgebra:** el archivo guarda lo que se teclea. La línea del cursor se ve tal cual; las demás se ven en álgebra (`•`, `⊕` y `+` más grandes, y la raya arriba en lugar del `!` y los paréntesis del grupo). Las rayas anidadas se escalonan y la línea crece para que quepan todas.
+- **Solo fórmulas:** las compuertas no se escriben como función. `and(A, B)`, `or(...)`, `not(...)`, `nand(...)`, `nor(...)`, `xnor(...)` y `xor(...)` dan el error "`and(...)` ya no se usa: escribe `A * B`" (las palabras siguen reservadas para dar ese mensaje). En Problemas, **Cambiar a fórmula** lo arregla, y **Editar → Pasar todo a fórmula** convierte todo el proyecto (`parser::a_formula`: las anidadas van dentro de la de afuera, con los paréntesis que pide la precedencia).
+- **Ver → Versión extendida** (casilla): al final de cada línea con XOR, NAND, NOR o XNOR se ve en gris la misma fórmula con solo AND, OR y NOT, por ejemplo `!(A ^ B)` ≡ `A * B + !A * !B` (con raya). Es solo para leer; el código no cambia. XOR y XNOR de 3 o más entradas quedan con `⊕`.
+- Buffer y tristate no son álgebra de Boole: siguen como función, `buffer(A)` y `tristate(dato, habilitar)`.
 
 ```cpp
 circuit Ejemplo {
     in A, B, C, D;
     out X, Y;
 
-    X = and(A, B, C);   // AND de 3 entradas
-    Y = and(C, D);      // AND de 2 (otra compuerta distinta)
+    X = A * B * C;           // AND de 3 entradas
+    Y = !C * D + !(A + B);   // NOT, AND, NOR y OR
 }
 ```
 
@@ -46,8 +64,8 @@ circuit FlipFlop {
     in S, R;
     out Q, Qn;
 
-    Q  = nor(R, Qn);    // realimentación: Q depende de Qn y viceversa
-    Qn = nor(S, Q);
+    Q  = !(R + Qn);     // realimentación: Q depende de Qn y viceversa
+    Qn = !(S + Q);
 }
 ```
 
@@ -96,7 +114,7 @@ El `for` solo **construye** el circuito al compilar (no se ejecuta durante la si
 - Los moldes de memoria (`rom`, `ram`) declarados fuera de un `circuit` se ven en **todo el proyecto**, igual que los circuitos.
 - Distingue mayúsculas: `Q` y `q` son distintos.
 - `main` es opcional: es solo el circuito que se abre por defecto.
-- **Constantes:** `0` y `1` se pueden pasar donde va una señal, por ejemplo `FlipFlop(1, 0)` o `and(A, B, 1)`.
+- **Constantes:** `0` y `1` se pueden pasar donde va una señal, por ejemplo `FlipFlop(1, 0)` o `A * B * 1`.
 
 ```
 // Proyecto de LogicSM: no borres ni cambies las líneas //@ ...
@@ -115,7 +133,7 @@ circuit Contador { ... }
 
 Hay dos formas de escribirlos:
 
-1. **Compuertas y memorias:** las compuertas se llaman directo, `and(A, B)`. Las memorias se configuran con un molde `R = rom.size(...);` y luego `R(...)`.
+1. **Compuertas y memorias:** las compuertas se escriben en fórmula (`A * B`, `!(A + B)`); buffer y tristate, como función. Las memorias se configuran con un molde `R = rom.size(...);` y luego `R(...)`.
 2. **Dispositivos de entrada/salida** (los que se ven o se tocan): `tipo nombre(...);`.
 
 ### Entradas
@@ -143,14 +161,14 @@ Si un circuito con `in`/`button`/`clock` se usa dentro de otro, esas entradas se
 
 | Componente                     | Código                                          |
 |--------------------------------|-------------------------------------------------|
-| AND, OR, XOR, NAND, NOR, XNOR  | `and(A, B, C)` (2 o más entradas)               |
-| NOT, buffer                    | `not(X)`, `buffer(X)` (siempre 1 entrada)       |
+| AND, OR, XOR, NOT, NAND, NOR, XNOR | En fórmula: `A * B`, `A + B`, `A ^ B`, `!A`, `!(A * B)`, `!(A + B)`, `!(A ^ B)` (ver *Compuertas: en fórmula*) |
+| Buffer                         | `buffer(X)` (1 entrada)                         |
 | Buffer tri-state               | `tristate(dato, habilitar)`                     |
 | Splitter                       | `a = split.derecha(A);` separa (`a[0]`, `a[1]`, ...), `B = split.izquierda(x, y, z);` junta |
 | ROM                            | `R = rom.size(4, 8, "00 1F A3");` → `R(dir)` (bits de dirección, bits de dato, datos en hexadecimal desde la dirección 0; lo que falta vale 0) |
 | RAM                            | `M = ram.size(4, 8);` → `M(dir, dato, escribir, clk)` (escribe en el flanco de subida de `clk`) |
 
-**Buses y splitters:** `in A[8];` declara un bus. `A[0]` y `A[0..3]` eligen bits. El **splitter** es un componente, como las compuertas: el lado dice hacia dónde van los pines sueltos. `a = split.derecha(A);` separa un bus (los pines salen por la derecha y se usan con `a[0]`, `a[1]`, ...) y `B = split.izquierda(x, y, z);` junta pines en un bus (entran por la izquierda). El primer pin es el bit 0, como en LogicCircuit. Las compuertas con buses trabajan bit a bit y un bit suelto se repite: `and(D, E)` con `D[8]` da 8 AND. El ancho de una señal interna sale de lo que se le asigna. En el dibujo, `split` es una barra con el bus en un solo pin y los bits numerados del otro lado.
+**Buses y splitters:** `in A[8];` declara un bus. `A[0]` y `A[0..3]` eligen bits. El **splitter** es un componente, como las compuertas: el lado dice hacia dónde van los pines sueltos. `a = split.derecha(A);` separa un bus (los pines salen por la derecha y se usan con `a[0]`, `a[1]`, ...) y `B = split.izquierda(x, y, z);` junta pines en un bus (entran por la izquierda). El primer pin es el bit 0, como en LogicCircuit. Las compuertas con buses trabajan bit a bit y un bit suelto se repite: `D * E` con `D[8]` da 8 AND. El ancho de una señal interna sale de lo que se le asigna. En el dibujo, `split` es una barra con el bus en un solo pin y los bits numerados del otro lado.
 
 ### Ejemplo
 
@@ -163,7 +181,7 @@ circuit Demo {
     d = DecoHex(c.Q);            // circuito propio: 4 bits → 7 segmentos
 
     display7 D(d.a, d.b, d.c, d.d, d.e, d.f, d.g, 0);
-    led Par(not(c.Q[0]));
+    led Par(!c.Q[0]);
     probe Ondas(CLK, c.Q[0], c.Q[1]);
 }
 ```
@@ -203,15 +221,18 @@ assign      = target "=" expr ";" ;
 target      = IDENT { index | "." IDENT } ;     (* Q,  S[3],  fa[i].Cin *)
 
 (* ---------- Expresiones ---------- *)
-expr        = postfix ;
+expr        = xor_expr { "+" xor_expr } ;       (* or  *)
+xor_expr    = and_expr { "^" and_expr } ;       (* xor *)
+and_expr    = not_expr { "*" not_expr } ;       (* and *)
+not_expr    = "!" not_expr | postfix ;          (* not *)
 
 postfix     = primary { "." IDENT
                       | "(" [ args ] ")"
                       | index } ;
 
 primary     = IDENT | COMPONENT | "split" "." IDENT | memory | "0" | "1" | "(" expr ")" ;
-COMPONENT   = "and" | "or" | "xor" | "nand" | "nor" | "xnor"
-            | "not" | "buffer" | "tristate" | "split" | "rom" | "ram" ;
+COMPONENT   = "buffer" | "tristate" | "split" | "rom" | "ram" ;
+(* "and" "(" ... ")" y las demás compuertas como función: error con la fórmula sugerida *)
 index       = "[" iexpr [ ".." iexpr ] "]" ;  (* rango inclusivo *)
 iexpr       = iterm { ( "+" | "-" ) iterm } ;   (* índices: 3,  i,  i-1 *)
 iterm       = INT | IDENT ;
@@ -233,14 +254,14 @@ comment     = "//" { char } newline | "/*" { char } "*/" ;
 - Memorias: `rom`, `ram`
 - Dispositivos: `button`, `clock`, `led`, `display7`, `matrix`, `probe`
 
-Los componentes son reservados para que no se puedan tapar (`and = ...` es error de sintaxis). Agregar un componente nuevo implica sumarlo al lexer y a la gramática. `size` no es reservada: es un nombre que va después de `.`.
+Los componentes son reservados para que no se puedan tapar (`and = ...` es error de sintaxis). `and`, `or`, `xor`, `nand`, `nor`, `xnor` y `not` ya no se usan (las compuertas van en fórmula), pero siguen reservadas para avisar con la fórmula correcta. Agregar un componente nuevo implica sumarlo al lexer y a la gramática. `size` no es reservada: es un nombre que va después de `.`.
 
 ### Reglas semánticas
 
 1. **El orden no importa** dentro de un circuito: una señal se puede usar antes de definirse (necesario para la realimentación).
-2. **Asignar a un nombre nuevo lo crea:** molde (`M = ram.size(4, 8);`), instancia (`ff = FlipFlop(S, R);`) o señal (`x = nor(A, B);`).
+2. **Asignar a un nombre nuevo lo crea:** molde (`M = ram.size(4, 8);`), instancia (`ff = FlipFlop(S, R);`) o señal (`x = !(A + B);`).
 3. **Un solo conductor por señal:** asignar dos veces la misma señal es error, excepto varios `tristate`: se juntan en un bus que vale lo que dé el habilitado (Z si ninguno, X si chocan).
-4. **Cantidades y anchos deben coincidir:** `not(A, B)` es error (espera 1 entrada), igual que `and(A)` (pide 2 o más).
+4. **Cantidades y anchos deben coincidir:** `buffer(A, B)` es error (espera 1 entrada), igual que `tristate(A)` (pide 2); `A * B` con `A[4]` y `B[2]` también (anchos distintos).
 5. **Resolución de nombres:** circuito actual → moldes y circuitos del proyecto (cualquier archivo del proyecto). Los componentes son reservados, así que nunca chocan.
 6. Todo `out` debe estar asignado. Las entradas sin usar se advierten en Problemas.
 7. Una entrada de un arreglo de subcircuitos sin conectar es error.
@@ -252,7 +273,7 @@ Los componentes son reservados para que no se puedan tapar (`and = ...` es error
 
 - **Retardo:** cada compuerta tarda 1 unidad de tiempo. Así se ven las carreras y los *glitches*, y los flip-flops funcionan.
 - **Estado inicial:** todo arranca en **X** (rojo), como en la realidad. El botón **Reset** pone todo en 0.
-- **Reloj del sistema:** la frecuencia se elige en la barra de simulación y todos los `clock` laten juntos. **Ejecutar/Pausa** lo arranca y lo detiene; **Paso a paso** avanza medio ciclo (un flanco) y deja que el circuito se asiente.
+- **Reloj del sistema:** la frecuencia se elige arrastrando un deslizador junto al título del lienzo (de 1 a 100 Hz, en escala logarítmica) y todos los `clock` laten juntos. **Ejecutar/Pausa** lo arranca y lo detiene; **Paso a paso** avanza medio ciclo (un flanco) y deja que el circuito se asiente.
 - **Dibujo:** se genera automáticamente; las compuertas se pueden arrastrar para acomodarlas y las posiciones se guardan dentro del mismo `.SA` del proyecto. Los circuitos se crean en código, no dibujando.
 - **Idioma:** interfaz y mensajes de error en español; palabras clave en inglés.
 - **Ejemplos incluidos:** compuertas básicas, half adder, full adder, flip-flop SR, contador y display 7 segmentos.
@@ -268,7 +289,7 @@ Funcionan sin IA, con algoritmos exactos dentro del compilador y el simulador. N
 | **Errores con sugerencia** | *"`FlipFlp` no existe, ¿quisiste decir `FlipFlop`?"*, *"AND3 espera 3 entradas, recibió 2"* | Distancia de edición entre nombres; verificación de cantidades y anchos |
 | **Tabla de verdad** | Genera la tabla completa del circuito seleccionado | El simulador prueba todas las combinaciones de entradas |
 | **Verificación** | *"Con A=1, B=0 tu salida da 0 y debería dar 1"* | El estudiante llena la columna "esperado" en el panel de la tabla de verdad y el simulador marca las filas que fallan |
-| **Solución** | A partir de una tabla de verdad, genera el circuito mínimo ya escrito en LogicSM | Implicantes primos (como Quine-McCluskey); primero los esenciales y después la menor cantidad de los demás (como el método de Petrick). Las celdas sin marcar dan igual |
+| **Solución** | A partir de una tabla de verdad, genera el circuito mínimo ya escrito en LogicSM, en fórmula (`Y = !A * B + A * C;`) | Implicantes primos (como Quine-McCluskey); primero los esenciales y después la menor cantidad de los demás (como el método de Petrick). Las celdas sin marcar dan igual |
 | **Equivalencia** | Dice si dos circuitos hacen lo mismo y, si no, muestra la combinación donde difieren | Comparación de tablas de verdad |
 
 ---

@@ -87,7 +87,9 @@ impl Interfaz {
             ui.memory_mut(|m| m.request_focus(id));
             ui.input_mut(|i| i.events.push(evento));
         }
-        let mut area = egui::ScrollArea::vertical();
+        // En los dos sentidos: las líneas no se parten (las rayas y la versión extendida
+        // se cortarían), así que las largas se ven desplazando de lado
+        let mut area = egui::ScrollArea::both().auto_shrink(false);
         // Click en Problemas: cursor al inicio de la línea y la línea a la vista
         if let Some((caracter, linea)) = self.ir_a.take() {
             let mut estado = egui::text_edit::TextEditState::load(ui.ctx(), id).unwrap_or_default();
@@ -97,27 +99,71 @@ impl Interfaz {
                 .set_char_range(Some(egui::text::CCursorRange::one(cursor)));
             estado.store(ui.ctx(), id);
             ui.memory_mut(|m| m.request_focus(id));
-            let alto = ui.text_style_height(&egui::TextStyle::Monospace);
+            let fuente = FontId::monospace(TAMANO_CODIGO);
+            let alto = ui.ctx().fonts_mut(|f| f.row_height(&fuente)) + 2.0 * margen_rayas(1);
             area = area.vertical_scroll_offset((linea as f32 - 4.0).max(0.0) * alto);
         }
-        // En el celular, arrastrar el dedo desplaza el código salvo con "Seleccionar"
+        // En el celular, arrastrar el dedo desplaza el código salvo con "Seleccionar".
+        // Se lee el dedo directo, así que con una ventana abierta encima no se hace caso:
+        // si no, deslizar la guía movía el código de atrás.
         let arrastrando = self.movil
             && !self.seleccionar
+            && ui.ctx().memory(|m| m.top_modal_layer().is_none())
             && ui.input(|i| i.any_touches() && i.pointer.is_decidedly_dragging());
         if arrastrando {
-            let dy = ui.input(|i| i.pointer.delta().y);
-            area = area.vertical_scroll_offset((self.desplazado - dy).max(0.0));
+            let delta = ui.input(|i| i.pointer.delta());
+            area = area.scroll_offset((self.desplazado - delta).max(Vec2::ZERO));
         }
         let c = paleta(ui);
-        let fuente = egui::TextStyle::Monospace.resolve(ui.style());
-        // ponytail: colorea todo el archivo en cada cuadro; guardar el resultado si un archivo largo se pone lento
-        let mut colores = |ui: &egui::Ui, texto: &dyn egui::TextBuffer, ancho: f32| {
-            let mut trabajo = colorear(texto.as_str(), &fuente, c);
-            trabajo.wrap.max_width = ancho;
-            ui.painter().layout_job(trabajo)
+        let fuente = FontId::monospace(TAMANO_CODIGO);
+        let alto_fuente = ui.ctx().fonts_mut(|f| f.row_height(&fuente));
+        // La línea del cursor se ve como se teclea; sin foco, todo en álgebra
+        let cursor = ui
+            .memory(|m| m.has_focus(id))
+            .then(|| egui::text_edit::TextEditState::load(ui.ctx(), id))
+            .flatten()
+            .and_then(|e| e.cursor.char_range())
+            .map(|r| usize::from(r.primary.index));
+        // Las calcula el layouter (con el texto ya editado) y se pintan después
+        let rayas_hechas = std::cell::RefCell::new(Vec::new());
+        // Se arma de nuevo solo si cambió algo de lo que se ve (`codigo_armado`)
+        let mut armado = self.codigo_armado.take();
+        let mut colores = |ui: &egui::Ui, texto: &dyn egui::TextBuffer, _ancho: f32| {
+            let texto = texto.as_str();
+            let crudo = cursor.map(|ch| {
+                let byte = texto.char_indices().nth(ch).map_or(texto.len(), |(b, _)| b);
+                let inicio = texto[..byte].rfind('\n').map_or(0, |k| k + 1);
+                inicio..texto[byte..].find('\n').map_or(texto.len(), |k| byte + k)
+            });
+            let clave = clave_de((
+                texto,
+                &crudo,
+                std::ptr::from_ref(c) as usize,
+                ui.ctx().pixels_per_point().to_bits(),
+            ));
+            if let Some((_, galley, viejas)) = armado.as_ref().filter(|a| a.0 == clave) {
+                *rayas_hechas.borrow_mut() = viejas.clone();
+                return galley.clone();
+            }
+            let (rayas_nuevas, ocultos) = rayas(texto, crudo.as_ref());
+            let trabajo = colorear(
+                texto,
+                &fuente,
+                c,
+                crudo.as_ref(),
+                &rayas_nuevas,
+                &ocultos,
+                alto_fuente,
+            );
+            let galley = ui.painter().layout_job(trabajo);
+            *rayas_hechas.borrow_mut() = rayas_nuevas.clone();
+            armado = Some((clave, galley.clone(), rayas_nuevas));
+            galley
         };
         self.desplazado = area
             .show(ui, |ui| {
+                // Hasta abajo aunque el código sea corto: tocar el espacio vacío también escribe
+                let alto_vista = ui.available_height();
                 ui.horizontal_top(|ui| {
                     // Columna de números de línea: se llena después, con las filas del texto
                     let lineas = self.proyecto.actual().codigo.matches('\n').count() + 1;
@@ -132,9 +178,10 @@ impl Interfaz {
                     let salida = egui::TextEdit::multiline(&mut self.proyecto.actual_mut().codigo)
                         .id(id)
                         .code_editor()
+                        .font(fuente.clone())
                         .frame(Frame::new())
                         .desired_width(f32::INFINITY)
-                        .desired_rows(40)
+                        .min_size(vec2(0.0, alto_vista))
                         .layouter(&mut colores)
                         .interactive(!arrastrando)
                         .show(ui);
@@ -170,7 +217,12 @@ impl Interfaz {
                                 c.tenue
                             };
                             ui.painter().text(
-                                pos2(numeros.right(), salida.galley_pos.y + fila.pos.y),
+                                pos2(
+                                    numeros.right(),
+                                    salida.galley_pos.y
+                                        + fila.pos.y
+                                        + (fila.rect().height() - alto_fuente) / 2.0,
+                                ),
                                 Align2::RIGHT_TOP,
                                 linea.to_string(),
                                 fuente.clone(),
@@ -181,8 +233,81 @@ impl Interfaz {
                         linea += fila.ends_with_newline as usize;
                     }
 
-                    // Subrayado en zigzag bajo cada error de este archivo
+                    // Rayas de negación
                     let actual = self.proyecto.actual();
+                    let origen = salida.galley_pos.to_vec2();
+                    pintar_rayas(
+                        ui.painter(),
+                        &salida.galley,
+                        origen,
+                        &actual.codigo,
+                        &rayas_hechas.borrow(),
+                        alto_fuente,
+                        digito,
+                        c.tinta,
+                    );
+
+                    // Ver → Versión extendida: en gris al final de cada línea
+                    // Se parsea solo cuando el texto cambia (`pistas_hechas`)
+                    let lista: &[(usize, String)] = if self.extendida {
+                        let clave = clave_de(actual.codigo.as_str());
+                        if self.pistas_hechas.as_ref().is_none_or(|p| p.0 != clave) {
+                            let nuevas = logicsm_core::parser::parsear(&actual.codigo)
+                                .map_or(Vec::new(), |cs| pistas(&cs, &actual.codigo));
+                            self.pistas_hechas = Some((clave, nuevas));
+                        }
+                        self.pistas_hechas
+                            .as_ref()
+                            .map_or(&[][..], |p| p.1.as_slice())
+                    } else {
+                        &[]
+                    };
+                    for &(byte, ref texto) in lista {
+                        let codigo = &actual.codigo;
+                        let fin = codigo[byte..].find('\n').map_or(codigo.len(), |k| byte + k);
+                        let r = salida.galley.pos_from_cursor(egui::text::CCursor::new(
+                            codigo[..fin].chars().count(),
+                        ));
+                        let (rayas_pista, ocultos) = rayas(texto, None);
+                        let mut trabajo = colorear(
+                            texto,
+                            &fuente,
+                            c,
+                            None,
+                            &rayas_pista,
+                            &ocultos,
+                            alto_fuente,
+                        );
+                        for tramo in &mut trabajo.sections {
+                            if tramo.format.color != Color32::TRANSPARENT {
+                                tramo.format.color = c.tenue;
+                            }
+                        }
+                        let galley = ui.painter().layout_job(trabajo);
+                        // Alineada con las letras de la línea, aunque las filas midan distinto
+                        let alto = galley
+                            .rows
+                            .first()
+                            .map_or(alto_fuente, |f| f.rect().height());
+                        let letras = r.top() + (r.height() - alto_fuente) / 2.0;
+                        let pos = origen
+                            + vec2(r.left() + 3.0 * digito, letras - (alto - alto_fuente) / 2.0);
+                        // El área crece hasta la línea gris, para poder desplazarse hasta ella
+                        ui.expand_to_include_rect(galley.rect.translate(pos));
+                        ui.painter().galley(pos.to_pos2(), galley.clone(), c.tenue);
+                        pintar_rayas(
+                            ui.painter(),
+                            &galley,
+                            pos,
+                            texto,
+                            &rayas_pista,
+                            alto_fuente,
+                            digito,
+                            c.tenue,
+                        );
+                    }
+
+                    // Subrayado en zigzag bajo cada error de este archivo
                     for (archivo, rango) in self.problemas.iter().filter_map(|p| p.lugar.as_ref()) {
                         if *archivo != actual.nombre {
                             continue;
@@ -199,7 +324,6 @@ impl Interfaz {
                         } else {
                             desde.left() + digito
                         };
-                        let origen = salida.galley_pos.to_vec2();
                         zigzag(
                             ui.painter(),
                             desde.left() + origen.x,
@@ -211,8 +335,8 @@ impl Interfaz {
                 });
             })
             .state
-            .clamped_offset()
-            .y;
+            .clamped_offset();
+        self.codigo_armado = armado;
     }
 
     /// Click en Problemas: abre ese archivo con el cursor donde está el error
@@ -237,7 +361,37 @@ impl Interfaz {
 
     pub(super) fn lienzo(&mut self, ui: &mut egui::Ui) {
         let c = paleta(ui);
-        cabecera(ui, "Circuito");
+        let libre = cabecera(ui, "Circuito");
+        // Frecuencia del reloj junto al título: se arrastra la bolita de 1 a 100 Hz.
+        // Logarítmico para que lo lento no quede apretado en un extremo (1-10 Hz = la mitad).
+        // Más contraste que el de egui: riel gris (al menos 3:1 con la cabecera), tramo
+        // recorrido en lavanda y bolita con borde de tinta.
+        // `new_child` no ocupa lugar: va encima de la cabecera ya dibujada
+        let mut fila = ui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(libre)
+                .layout(egui::Layout::left_to_right(egui::Align::Center)),
+        );
+        let v = fila.visuals_mut();
+        // El riel y la bolita sin tocar usan el mismo color
+        v.widgets.inactive.bg_fill = c.tenue.gamma_multiply(0.6);
+        v.widgets.inactive.bg_stroke = Stroke::new(1.0, c.tenue);
+        v.widgets.inactive.fg_stroke = Stroke::new(1.5, c.tinta);
+        v.widgets.hovered.fg_stroke = Stroke::new(1.5, c.tinta);
+        v.widgets.active.fg_stroke = Stroke::new(1.5, c.tinta);
+        v.widgets.hovered.bg_fill = c.lavanda;
+        v.widgets.active.bg_fill = c.lavanda;
+        v.selection.bg_fill = c.lavanda;
+        fila.spacing_mut().slider_width = if self.movil { 90.0 } else { 140.0 };
+        fila.spacing_mut().slider_rail_height = 6.0;
+        fila.add(
+            egui::Slider::new(&mut self.frecuencia, 1.0..=100.0)
+                .logarithmic(true)
+                .integer()
+                .trailing_fill(true)
+                .suffix(" Hz"),
+        )
+        .on_hover_text("Frecuencia del reloj: arrastra la bolita");
         // Un margen sin el lienzo alrededor: si no, arrastrar el fondo (mover la vista)
         // le gana al borde de los paneles vecinos y no se pueden agrandar
         let afuera = ui.available_rect_before_wrap().shrink(12.0);
@@ -430,6 +584,7 @@ impl Interfaz {
         }
         ui.add_space(10.0);
         let mut ir_a = None;
+        let mut arreglar = None;
         egui::ScrollArea::vertical().show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.add_space(15.0);
@@ -444,10 +599,18 @@ impl Interfaz {
                                 ui.label(texto);
                                 continue;
                             };
-                            let r = ui.add(egui::Label::new(texto).sense(Sense::click()));
-                            if r.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
-                                ir_a = Some(lugar.clone());
-                            }
+                            ui.horizontal_wrapped(|ui| {
+                                let r = ui.add(egui::Label::new(texto).sense(Sense::click()));
+                                if r.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                                    ir_a = Some(lugar.clone());
+                                }
+                                // Compuerta escrita como función: un click la pasa a fórmula
+                                if problema.texto.contains("ya no se usa")
+                                    && ui.small_button("Cambiar a fórmula").clicked()
+                                {
+                                    arreglar = Some(lugar.clone());
+                                }
+                            });
                         }
                     }
                     Pestana::Tabla => self.tabla_de_verdad(ui),
@@ -466,5 +629,14 @@ impl Interfaz {
         if let Some((archivo, rango)) = ir_a {
             self.ir_al_problema(&archivo, rango.start);
         }
+        if let Some((archivo, rango)) = arreglar {
+            self.pasar_a_formula(Some((&archivo, &rango)));
+        }
     }
+}
+
+/// Huella de lo que decide cómo se ve algo ya calculado, para saber si todavía sirve
+fn clave_de(x: impl std::hash::Hash) -> u64 {
+    use std::hash::{BuildHasher, BuildHasherDefault, DefaultHasher};
+    BuildHasherDefault::<DefaultHasher>::default().hash_one(x)
 }

@@ -367,10 +367,8 @@ mod tests {
 
     #[test]
     fn medio_sumador() {
-        let red = logicsm_core::compilar(
-            "circuit HA { in A, B; out S, C; S = xor(A, B); C = and(A, B); }",
-        )
-        .unwrap();
+        let red = logicsm_core::compilar("circuit HA { in A, B; out S, C; S = A ^ B; C = A * B; }")
+            .unwrap();
         let mut e = Estado::default();
         for (a, b, s, c) in [(0, 0, 0, 0), (0, 1, 1, 0), (1, 0, 1, 0), (1, 1, 0, 1)] {
             assert!(simular(&red, &mut e, &[a == 1, b == 1]));
@@ -380,10 +378,9 @@ mod tests {
 
     #[test]
     fn flip_flop_arranca_en_x_y_recuerda() {
-        let red = logicsm_core::compilar(
-            "circuit FF { in S, R; out Q; Q = nor(R, Qn); Qn = nor(S, Q); }",
-        )
-        .unwrap();
+        let red =
+            logicsm_core::compilar("circuit FF { in S, R; out Q; Q = !(R + Qn); Qn = !(S + Q); }")
+                .unwrap();
         let mut e = Estado::default();
         // Sin set ni reset no se sabe qué guarda
         assert!(simular(&red, &mut e, &[false, false]));
@@ -401,7 +398,7 @@ mod tests {
 
     #[test]
     fn retardo_de_una_unidad_por_compuerta() {
-        let red = logicsm_core::compilar("main { in A; out X; X = not(not(A)); }").unwrap();
+        let red = logicsm_core::compilar("main { in A; out X; X = !!A; }").unwrap();
         let mut e = Estado::default();
         assert!(simular(&red, &mut e, &[false]));
         let t = e.tiempo;
@@ -413,7 +410,7 @@ mod tests {
 
     #[test]
     fn detecta_oscilacion() {
-        let red = logicsm_core::compilar("main { out X; X = not(X); }").unwrap();
+        let red = logicsm_core::compilar("main { out X; X = !X; }").unwrap();
         let mut e = Estado::default();
         // Desde X se queda en X; después de Reset alterna sin parar
         assert!(simular(&red, &mut e, &[]));
@@ -477,10 +474,9 @@ mod tests {
 
     #[test]
     fn tabla_de_un_latch_desde_reset() {
-        let red = logicsm_core::compilar(
-            "circuit FF { in S, R; out Q; Q = nor(R, Qn); Qn = nor(S, Q); }",
-        )
-        .unwrap();
+        let red =
+            logicsm_core::compilar("circuit FF { in S, R; out Q; Q = !(R + Qn); Qn = !(S + Q); }")
+                .unwrap();
         // Desde X, sin set ni reset no se sabe qué guarda
         assert_eq!(Tabla::de(&red, false).filas[0], [X]);
         // Desde Reset todo es conocido: (S, R) = 00, 01, 10, 11
@@ -492,17 +488,17 @@ mod tests {
     #[test]
     fn equivalencia_por_nombre() {
         let t = |codigo: &str| Tabla::de(&logicsm_core::compilar(codigo).unwrap(), false);
-        let nand = t("main { in A, B; out X; X = nand(A, B); }");
+        let nand = t("main { in A, B; out X; X = !(A * B); }");
         // De Morgan, con las entradas declaradas en otro orden
-        let de_morgan = t("main { in B, A; out X; X = or(not(A), not(B)); }");
+        let de_morgan = t("main { in B, A; out X; X = !A + !B; }");
         assert_eq!(diferencia(&nand, &de_morgan), Ok(None));
         // and en vez de nand: difiere ya en la primera fila (A = 0, B = 0)
-        let and = t("main { in A, B; out X; X = and(A, B); }");
+        let and = t("main { in A, B; out X; X = A * B; }");
         assert_eq!(diferencia(&nand, &and), Ok(Some((0, 0, Uno, Cero))));
-        // or(not(A), B) difiere de nand con A = 1, B = 0 (fila 2)
-        let otro = t("main { in A, B; out X; X = or(not(A), B); }");
+        // (!A + B) difiere de nand con A = 1, B = 0 (fila 2)
+        let otro = t("main { in A, B; out X; X = !A + B; }");
         assert_eq!(diferencia(&nand, &otro), Ok(Some((2, 0, Uno, Cero))));
-        assert!(diferencia(&nand, &t("main { in A, C; out X; X = and(A, C); }")).is_err());
+        assert!(diferencia(&nand, &t("main { in A, C; out X; X = A * C; }")).is_err());
     }
 
     #[test]
@@ -528,13 +524,13 @@ mod tests {
     #[test]
     fn sumador_completo_con_dos_medios_sumadores() {
         let red = logicsm_core::compilar(
-            "circuit MedioSumador { in A, B; out Suma, Acarreo; Suma = xor(A, B); Acarreo = and(A, B); }
+            "circuit MedioSumador { in A, B; out Suma, Acarreo; Suma = A ^ B; Acarreo = A * B; }
              circuit SumadorCompleto {
                  in A, B, Cin; out S, Cout;
                  m1 = MedioSumador(A, B);
                  m2 = MedioSumador(m1.Suma, Cin);
                  S = m2.Suma;
-                 Cout = or(m1.Acarreo, m2.Acarreo);
+                 Cout = m1.Acarreo + m2.Acarreo;
              }",
         )
         .unwrap();
@@ -556,7 +552,7 @@ mod tests {
     fn sumador_de_4_bits_con_arreglo_y_for() {
         let red = logicsm_core::compilar(
             "circuit FullAdder { in A, B, Cin; out Sum, Cout;
-                 Sum = xor(A, B, Cin); Cout = or(and(A, B), and(Cin, xor(A, B))); }
+                 Sum = A ^ B ^ Cin; Cout = A * B + Cin * (A ^ B); }
              circuit Adder4 {
                  in A[4], B[4], Cin; out S[4], Cout;
                  FullAdder fa[4];
@@ -582,10 +578,9 @@ mod tests {
 
     #[test]
     fn latch_sr_oscila_al_soltar_set_y_reset_juntos() {
-        let red = logicsm_core::compilar(
-            "circuit FF { in S, R; out Q; Q = nor(R, Qn); Qn = nor(S, Q); }",
-        )
-        .unwrap();
+        let red =
+            logicsm_core::compilar("circuit FF { in S, R; out Q; Q = !(R + Qn); Qn = !(S + Q); }")
+                .unwrap();
         let mut e = Estado::default();
         // S = R = 1 deja Q = Qn = 0; al soltarlos juntos pasan los dos a 1, luego a 0...
         assert!(simular(&red, &mut e, &[true, true]));
@@ -599,9 +594,9 @@ mod tests {
         // Qn y el reloj del segundo es el Qn del primero
         let red = logicsm_core::compilar(
             "circuit LatchD { in D, E; out Q, Qn;
-                 Q = nor(and(not(D), E), Qn); Qn = nor(and(D, E), Q); }
+                 Q = !(!D * E + Qn); Qn = !(D * E + Q); }
              circuit FlipFlopD { in D, C; out Q, Qn;
-                 m = LatchD(D, not(C)); s = LatchD(m.Q, C);
+                 m = LatchD(D, !C); s = LatchD(m.Q, C);
                  Q = s.Q; Qn = s.Qn; }
              main { in CLK; out Q0, Q1;
                  f0 = FlipFlopD(n0, CLK); f1 = FlipFlopD(n1, n0);

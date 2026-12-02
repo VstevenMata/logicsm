@@ -77,9 +77,9 @@ impl Vista {
 /// Más angosto que esto (en puntos) se usa la pantalla de celular
 const ANCHO_MOVIL: f32 = 1024.0;
 
-/// Ancho de una ventana emergente: `ancho`, o menos si la pantalla no alcanza
+/// Ancho de una ventana emergente: `ancho`, o casi toda la pantalla si no alcanza (celular)
 fn ancho_modal(ui: &egui::Ui, ancho: f32) -> f32 {
-    ancho.min(ui.ctx().content_rect().width() - 48.0)
+    ancho.min(ui.ctx().content_rect().width() - 32.0)
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -97,8 +97,6 @@ const DESHACER: usize = 100;
 
 /// Aviso para Ejecutar y Paso a paso cuando el circuito no tiene `clock`
 const SIN_RELOJ: &str = "Agrega un clock al circuito para usar el reloj.";
-/// Frecuencias del reloj del sistema que se pueden elegir, en Hz
-const FRECUENCIAS: [f64; 8] = [0.5, 1.0, 2.0, 5.0, 10.0, 20.0, 50.0, 100.0];
 /// Medios ciclos que se simulan como mucho en un cuadro; si no alcanza, el reloj va más
 /// lento. A 100 Hz y 30 cuadros por segundo hacen falta 4: más solo alarga un cuadro lento,
 /// que acumula más medios ciclos para el siguiente.
@@ -162,9 +160,11 @@ pub struct Interfaz {
     movil: bool,
     parte: Vista,
     /// Cuánto está desplazado el código (para moverlo con el dedo en el celular)
-    desplazado: f32,
+    desplazado: Vec2,
     /// En el celular, el dedo selecciona texto en el código en vez de desplazarlo
     seleccionar: bool,
+    /// Ver → Versión extendida: al lado de cada línea, la fórmula con solo AND, OR y NOT
+    extendida: bool,
     /// Última selección del editor (y de qué archivo): egui la borra al perder el foco
     seleccion: Option<(egui::Id, egui::text::CCursorRange)>,
     ventana: Option<Ventana>,
@@ -184,6 +184,12 @@ pub struct Interfaz {
     icono_sa: egui::TextureHandle,
     /// Certificado de Rust (claro, oscuro): se carga al abrir "Acerca de" por primera vez
     certificado: Option<(egui::TextureHandle, egui::TextureHandle)>,
+    /// Código del editor ya coloreado y armado, con sus rayas. Se rehace solo si cambia
+    /// la clave (texto, línea del cursor, tema, ancho): colorear todo el archivo en cada
+    /// cuadro trababa el desplazamiento en archivos largos y en el celular
+    codigo_armado: Option<(u64, std::sync::Arc<egui::Galley>, Vec<Raya>)>,
+    /// Ver → Versión extendida ya calculada para el texto con esta clave
+    pistas_hechas: Option<(u64, Vec<(usize, String)>)>,
     /// Parte del lienzo que se ve (zoom y desplazamiento), en coordenadas del circuito
     vista: Rect,
     /// Encuadrar el circuito en el próximo cuadro
@@ -315,8 +321,9 @@ impl Interfaz {
             ver_inferior: true,
             movil: false,
             parte: Vista::Codigo,
-            desplazado: 0.0,
+            desplazado: Vec2::ZERO,
             seleccionar: false,
+            extendida: false,
             seleccion: None,
             ventana: None,
             confirmar: None,
@@ -328,6 +335,8 @@ impl Interfaz {
             logo: textura("logo", crate::LOGO),
             icono_sa: textura("icono_sa", crate::ICONO_SA),
             certificado: None,
+            codigo_armado: None,
+            pistas_hechas: None,
             vista: Rect::from_min_size(Pos2::ZERO, vec2(800.0, 600.0)),
             ajustar: true,
             deshacer: Vec::new(),
@@ -357,6 +366,31 @@ impl Interfaz {
             s.usar(Proyecto::leido(PathBuf::from(nombre), &texto));
         }
         s
+    }
+
+    /// Cambia las compuertas escritas como función (`and(A, B)`) por su fórmula: la que
+    /// empieza en `solo` de `archivo`, o todas las del proyecto
+    fn pasar_a_formula(&mut self, solo: Option<(&str, &std::ops::Range<usize>)>) {
+        let mut cambios = 0;
+        for a in &mut self.proyecto.archivos {
+            if solo.is_some_and(|(nombre, _)| nombre != a.nombre) {
+                continue;
+            }
+            let mut arreglos = logicsm_core::parser::a_formula(&a.codigo);
+            arreglos.retain(|x| solo.is_none_or(|(_, r)| *r == x.rango));
+            for x in arreglos.iter().rev() {
+                a.codigo.replace_range(x.rango.clone(), &x.formula);
+            }
+            cambios += arreglos.len();
+        }
+        if solo.is_none() {
+            self.salida.push(match cambios {
+                0 => "No hay compuertas escritas como función.".into(),
+                n => format!("Pasadas a fórmula: {n}"),
+            });
+        }
+        self.ultimo_lienzo = false;
+        self.compilar();
     }
 
     fn compilar(&mut self) {
@@ -820,7 +854,7 @@ impl Interfaz {
             let nombre = self.proyecto.archivos[i].nombre.clone();
             let mut eliminar = None;
             let r = egui::Modal::new(egui::Id::unique("borrar")).show(ctx, |ui| {
-                ui.set_width(ancho_modal(ui, 340.0));
+                ui.set_width(ancho_modal(ui, 520.0));
                 ui.label(
                     RichText::new(format!("¿Eliminar {nombre}?"))
                         .size(14.0)
@@ -863,7 +897,7 @@ impl Interfaz {
         }
         let mut respuesta = None;
         let r = egui::Modal::new(egui::Id::unique("confirmar")).show(ctx, |ui| {
-            ui.set_width(ancho_modal(ui, 340.0));
+            ui.set_width(ancho_modal(ui, 520.0));
             ui.label(RichText::new("Hay cambios sin guardar").size(14.0).strong());
             ui.add_space(4.0);
             ui.label("¿Quieres guardarlos antes de continuar?");
@@ -911,7 +945,12 @@ impl Interfaz {
         // (con ×, Esc o un click afuera)
         let mut cerrar = false;
         let r = egui::Modal::new(egui::Id::unique("ventana_ayuda")).show(ctx, |ui| {
-            ui.set_width(ancho_modal(ui, 560.0));
+            // Todas las de Ayuda miden lo mismo (900 × 680, en proporción), o casi toda la
+            // pantalla si no alcanza (celular)
+            let pantalla = ui.ctx().content_rect().size();
+            let ancho = 900.0_f32.min(pantalla.x - 32.0);
+            let alto = 680.0_f32.min(pantalla.y - 110.0).max(200.0);
+            ui.set_width(ancho);
             ui.horizontal(|ui| {
                 ui.label(RichText::new(titulo).size(15.0).strong());
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -922,9 +961,13 @@ impl Interfaz {
                 });
             });
             ui.separator();
-            let alto = ui.ctx().content_rect().height() - 140.0;
+            // Con solo `max_height` la modal queda baja: egui le da al área el alto que tuvo
+            // la ventana el cuadro anterior. `min_scrolled_height` la obliga, y sin encoger
+            // las cortas (Atajos) quedan del mismo tamaño que la Guía.
             egui::ScrollArea::vertical()
-                .max_height(alto.clamp(160.0, 480.0))
+                .auto_shrink(false)
+                .min_scrolled_height(alto)
+                .max_height(alto)
                 .show(ui, |ui| match ventana {
                     Ventana::Guia => ayuda::guia(ui),
                     Ventana::Atajos => ayuda::atajos(ui),
@@ -1143,12 +1186,65 @@ fn textura(ctx: &egui::Context, nombre: &str, png: &[u8]) -> egui::TextureHandle
         [icono.width() as usize, icono.height() as usize],
         icono.as_raw(),
     );
-    ctx.load_texture(nombre, imagen, egui::TextureOptions::LINEAR)
+    // Con mipmaps: el certificado (1100 px) se ve achicado y sin ellas las letras se rompen
+    let opciones = egui::TextureOptions {
+        mipmap_mode: Some(egui::TextureFilter::Linear),
+        ..egui::TextureOptions::LINEAR
+    };
+    ctx.load_texture(nombre, imagen, opciones)
 }
 
 #[cfg(test)]
 mod pruebas {
     use super::*;
+
+    #[test]
+    fn rayas_de_negacion() {
+        let codigo = "Y = !(!(A + B) + C) * !D[0];\nZ = !m.Q;";
+        let (lista, ocultos) = rayas(codigo, None);
+        let vistas: Vec<(&str, usize)> = lista
+            .iter()
+            .map(|r| (&codigo[r.rango.clone()], r.nivel))
+            .collect();
+        // La de afuera queda por encima de la de adentro; los paréntesis del grupo no se cubren
+        assert!(vistas.contains(&("A + B", 1)));
+        assert!(vistas.contains(&("!(A + B) + C", 2)));
+        assert!(vistas.contains(&("D[0]", 1)));
+        assert!(vistas.contains(&("m.Q", 1)));
+        // Se esconden los cuatro `!` y los paréntesis de los dos grupos
+        let escondidos: String = ocultos.iter().map(|&b| &codigo[b..b + 1]).collect();
+        assert_eq!(escondidos.matches('!').count(), 4);
+        assert_eq!(escondidos.matches(['(', ')']).count(), 4);
+        // En la línea del cursor no hay rayas
+        let (lista, _) = rayas(codigo, Some(&(0..28)));
+        assert_eq!(lista.len(), 1);
+        // Sin límite de niveles: la línea crece
+        let (lista, _) = rayas("Y = !(!(!(!(A + B) + C) + D) + E);", None);
+        assert_eq!(lista.iter().map(|r| r.nivel).max(), Some(4));
+    }
+
+    #[test]
+    fn version_extendida() {
+        let fuente = "main { Y = !(A ^ B); Z = A ^ B; W = !(A * B); V = !(A + B + C);
+                      U = A * B; M = !(A * B + C); P = (A ^ B) * C[0]; }";
+        let circuitos = logicsm_core::parser::parsear(fuente).unwrap();
+        let textos: Vec<String> = pistas(&circuitos, fuente)
+            .into_iter()
+            .map(|p| p.1)
+            .collect();
+        assert_eq!(
+            textos,
+            [
+                "≡ A * B + !A * !B",
+                "≡ A * !B + !A * B",
+                "≡ !A + !B",
+                "≡ !A * !B * !C",
+                // U = A * B no tiene nada que desarmar
+                "≡ !(A * B) * !C",
+                "≡ (A * !B + !A * B) * C[0]",
+            ]
+        );
+    }
 
     #[test]
     fn declarar_antes_de_la_ultima_llave() {

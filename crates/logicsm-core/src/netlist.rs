@@ -34,7 +34,7 @@ pub struct Nodo {
     pub tipo: Tipo,
     /// Nodos que alimentan sus entradas, en orden.
     pub entradas: Vec<usize>,
-    /// La señal que da (`X` en `X = and(A, B);`, o el nombre de la entrada o
+    /// La señal que da (`X` en `X = A * B;`, o el nombre de la entrada o
     /// salida); vacío en las compuertas anidadas y en las constantes sueltas.
     pub nombre: String,
     /// Instancia del circuito principal que lo contiene (en `Netlist::instancias`)
@@ -353,7 +353,7 @@ pub fn elaborar(principal: &Circuito, circuitos: &[Circuito]) -> Result<Netlist,
     // los ámbitos por cada entrada de cada nodo (cuadrático con muchas instancias).
     let limite: usize = 2 * e.ambitos.iter().map(|a| a.senales.len() + 1).sum::<usize>();
 
-    // Aquí se cierran los lazos de realimentación (Q = nor(R, Qn); Qn = nor(S, Q);)
+    // Aquí se cierran los lazos de realimentación (Q = !(R + Qn); Qn = !(S + Q);)
     let pendientes = std::mem::take(&mut e.pendientes);
     for (i, fuentes) in pendientes.into_iter().enumerate() {
         for f in fuentes {
@@ -695,7 +695,7 @@ impl<'a> Elaborador<'a> {
     }
 
     /// El ancho de las señales internas sale de lo que se les asigna:
-    /// `t[3] = ...` hace un bus de 4 bits; `x = and(A, B)` toma el ancho de A y B.
+    /// `t[3] = ...` hace un bus de 4 bits; `x = A * B` toma el ancho de A y B.
     fn inferir_anchos(&mut self, id: usize, planas: &[(&'a Sentencia, Variables<'a>)]) {
         let mut pendientes = Vec::new();
         for (s, vars) in planas {
@@ -1320,14 +1320,14 @@ impl<'a> Elaborador<'a> {
                 for a in args {
                     partes.push(self.construir(id, a, vars)?);
                 }
-                // Un bit suelto se repite para cada bit del bus: and(D, E) con D de 8 bits
+                // Un bit suelto se repite para cada bit del bus: D * E con D de 8 bits
                 let ancho = partes.iter().map(Vec::len).max().unwrap_or(1);
                 for (p, a) in partes.iter().zip(args) {
                     if p.len() != ancho && p.len() != 1 {
                         return Err(error(
                             format!(
-                                "las entradas de `{}` deben tener el mismo ancho (o 1 bit): hay de {} y de {}",
-                                c.nombre(),
+                                "las entradas de {} deben tener el mismo ancho (o 1 bit): hay de {} y de {}",
+                                c.escrita(),
                                 en_bits(ancho),
                                 en_bits(p.len())
                             ),
