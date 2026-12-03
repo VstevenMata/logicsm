@@ -18,7 +18,7 @@ impl Interfaz {
                 let v = &mut self.entradas[k];
                 let texto = format!("{nombre} = {}", *v as u8);
                 match clase {
-                    Clase::Interruptor => {
+                    Clase::Interruptor | Clase::Enclavado => {
                         ui.toggle_value(v, texto);
                     }
                     Clase::Pulsador => {
@@ -207,6 +207,13 @@ impl Interfaz {
                             .count()
                             + 1
                     });
+                    // La pestaña Mapa K dibuja la última línea que tuvo el cursor
+                    if let Some(l) = cursor {
+                        let archivo = &self.proyecto.actual().nombre;
+                        if self.linea_k.as_ref() != Some(&(archivo.clone(), l)) {
+                            self.linea_k = Some((archivo.clone(), l));
+                        }
+                    }
                     let mut linea = 1;
                     let mut empieza = true;
                     for fila in &salida.galley.rows {
@@ -549,6 +556,7 @@ impl Interfaz {
                 },
             ),
             (Pestana::Ondas, "Ondas"),
+            (Pestana::MapaK, "Mapa K"),
             (Pestana::Salida, "Salida"),
         ] {
             let activa = self.pestana == pestana;
@@ -578,47 +586,58 @@ impl Interfaz {
         ui.add_space(10.0);
         let mut ir_a = None;
         let mut arreglar = None;
-        egui::ScrollArea::vertical().show(ui, |ui| {
-            ui.horizontal(|ui| {
-                ui.add_space(15.0);
-                ui.vertical(|ui| match self.pestana {
-                    Pestana::Problemas => {
-                        if problemas.is_empty() {
-                            vacio(ui, "Sin problemas.");
-                        }
-                        for problema in &problemas {
-                            let texto = RichText::new(&problema.texto).size(12.0).monospace();
-                            let Some(lugar) = &problema.lugar else {
-                                ui.label(texto);
-                                continue;
-                            };
-                            ui.horizontal_wrapped(|ui| {
-                                let r = ui.add(egui::Label::new(texto).sense(Sense::click()));
-                                if r.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
-                                    ir_a = Some(lugar.clone());
+        // Todo el ancho del panel: antes iba en un `horizontal` (para el margen) y el
+        // contenido quedaba angosto y cortado
+        egui::ScrollArea::vertical()
+            .auto_shrink(false)
+            .show(ui, |ui| {
+                Frame::new()
+                    .inner_margin(Margin::symmetric(15, 0))
+                    .show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        match self.pestana {
+                            Pestana::Problemas => {
+                                if problemas.is_empty() {
+                                    vacio(ui, "Sin problemas.");
                                 }
-                                // Compuerta escrita como función: un click la pasa a fórmula
-                                if problema.texto.contains("ya no se usa")
-                                    && ui.small_button("Cambiar a fórmula").clicked()
-                                {
-                                    arreglar = Some(lugar.clone());
+                                for problema in &problemas {
+                                    let texto =
+                                        RichText::new(&problema.texto).size(12.0).monospace();
+                                    let Some(lugar) = &problema.lugar else {
+                                        ui.label(texto);
+                                        continue;
+                                    };
+                                    ui.horizontal_wrapped(|ui| {
+                                        let r =
+                                            ui.add(egui::Label::new(texto).sense(Sense::click()));
+                                        if r.on_hover_cursor(egui::CursorIcon::PointingHand)
+                                            .clicked()
+                                        {
+                                            ir_a = Some(lugar.clone());
+                                        }
+                                        // Compuerta escrita como función: un click la pasa a fórmula
+                                        if problema.texto.contains("ya no se usa")
+                                            && ui.small_button("Cambiar a fórmula").clicked()
+                                        {
+                                            arreglar = Some(lugar.clone());
+                                        }
+                                    });
                                 }
-                            });
+                            }
+                            Pestana::Tabla => self.tabla_de_verdad(ui),
+                            Pestana::Ondas => self.pestana_ondas(ui),
+                            Pestana::MapaK => self.pestana_mapa_k(ui),
+                            Pestana::Salida => {
+                                if self.salida.is_empty() {
+                                    vacio(ui, "Sin mensajes.");
+                                }
+                                for mensaje in &self.salida {
+                                    ui.label(RichText::new(mensaje).size(12.0).monospace());
+                                }
+                            }
                         }
-                    }
-                    Pestana::Tabla => self.tabla_de_verdad(ui),
-                    Pestana::Ondas => vacio(ui, "Las ondas de cada probe se dibujan en el lienzo."),
-                    Pestana::Salida => {
-                        if self.salida.is_empty() {
-                            vacio(ui, "Sin mensajes.");
-                        }
-                        for mensaje in &self.salida {
-                            ui.label(RichText::new(mensaje).size(12.0).monospace());
-                        }
-                    }
-                });
+                    });
             });
-        });
         if let Some((archivo, rango)) = ir_a {
             self.ir_al_problema(&archivo, rango.start);
         }

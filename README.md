@@ -31,9 +31,9 @@ circuit HalfAdder {
 ## Qué permite
 
 - **Escribir circuitos en código** y verlos dibujados al instante.
-- **Simular en tiempo real** con interruptores, pulsadores, reloj (de 1 a 100 Hz) y paso a paso.
+- **Simular en tiempo real** con interruptores, pulsadores, botones con enclavamiento, reloj (de 1 a 100 Hz) y paso a paso, y ver las **ondas** como en un analizador lógico.
 - **Crear componentes propios** y reutilizarlos: de compuertas a sumadores, ALU y una CPU educativa.
-- **Aprender con ayudas exactas:** errores con sugerencia, tabla de verdad y verificación de resultados.
+- **Aprender con ayudas exactas:** errores con sugerencia, tabla de verdad, **mapa de Karnaugh** con sus grupos de colores y verificación de resultados.
 - **Exportar** a Verilog y a LogicCircuit (próximamente).
 
 ## Instalación
@@ -71,8 +71,8 @@ En desarrollo. El lenguaje, el simulador y las herramientas educativas ya funcio
 | ✅ | Revisión automática de cada cambio (CI) |
 | ✅ | Lenguaje: circuitos propios, buses, `for`, dispositivos y memorias |
 | ✅ | Simulador por eventos (0, 1, X, Z) y dibujo automático del circuito |
-| ✅ | Reloj, pulsador, display de 7 segmentos, matriz de LEDs y sonda |
-| ✅ | Tabla de verdad, verificación, circuito desde la tabla y equivalencia |
+| ✅ | Reloj, pulsador, botón con enclavamiento, display de 7 segmentos, matriz de LEDs y sonda con pestaña de ondas |
+| ✅ | Tabla de verdad, mapa K (hasta 5 variables), verificación, circuito desde la tabla y equivalencia |
 | ⏳ | Exportación a Verilog y LogicCircuit |
 
 ## Documentación

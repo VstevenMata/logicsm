@@ -42,6 +42,8 @@ pub enum Clase {
     Interruptor,
     /// `button B;`: vale 1 mientras se mantiene presionado
     Pulsador,
+    /// `button.toggle B;`: un click lo deja en 1 y otro lo vuelve a 0
+    Enclavado,
     /// `clock CLK;`: alterna sola con la frecuencia del sistema
     Reloj,
 }
@@ -371,7 +373,25 @@ impl Parser<'_> {
                 }
                 Tipo::Reservada(Reservada::Button) => {
                     self.avanzar();
-                    c.entradas.extend(self.puertos(Clase::Pulsador)?);
+                    let clase = if self.tomar(Tipo::Punto) {
+                        let modo = self.nombre().map_err(|_| {
+                            self.error("`.toggle` (se queda en 1 hasta otro click)")
+                        })?;
+                        if modo.texto != "toggle" {
+                            return Err(Error {
+                                mensaje: format!(
+                                    "se esperaba `button.toggle` (se queda en 1 hasta otro \
+                                     click), pero hay `button.{}`",
+                                    modo.texto
+                                ),
+                                rango: modo.rango,
+                            });
+                        }
+                        Clase::Enclavado
+                    } else {
+                        Clase::Pulsador
+                    };
+                    c.entradas.extend(self.puertos(clase)?);
                 }
                 Tipo::Reservada(Reservada::Clock) => {
                     self.avanzar();
@@ -1134,13 +1154,17 @@ mod tests {
             error("main { for (i = 0; i < 8; i++) { in A; } }"),
             "`in` no va dentro de un `for`"
         );
+        assert_eq!(
+            error("main { button.otro B; }"),
+            "se esperaba `button.toggle` (se queda en 1 hasta otro click), pero hay `button.otro`"
+        );
     }
 
     #[test]
     fn dispositivos_y_memorias() {
         let c = &parsear(
             "R = rom.size(2, 4, \"0 1 F\");
-             main { in A; button B; clock CLK; out X;
+             main { in A; button B; clock CLK; button.toggle T; out X;
                  led L(A); matrix M(2, 3, F, C); display7 D(S);
                  M2 = ram.size(3, 8); X = tristate(A, B); }
              circuit Otro { R = 1; }",
@@ -1148,7 +1172,15 @@ mod tests {
         .unwrap();
         let main = &c[0];
         let clases: Vec<Clase> = main.entradas.iter().map(|p| p.clase).collect();
-        assert_eq!(clases, [Clase::Interruptor, Clase::Pulsador, Clase::Reloj]);
+        assert_eq!(
+            clases,
+            [
+                Clase::Interruptor,
+                Clase::Pulsador,
+                Clase::Reloj,
+                Clase::Enclavado
+            ]
+        );
         // El molde de afuera queda al principio de cada circuito que no lo tapa
         let Expr::Molde(rom, _) = asignacion(&main.sentencias[0]).1 else {
             panic!("se esperaba el molde de la ROM");

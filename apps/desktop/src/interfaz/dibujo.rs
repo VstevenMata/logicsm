@@ -10,6 +10,9 @@ pub(super) fn tamano(n: &Nodo) -> Vec2 {
         Tipo::Compuerta(_) | Tipo::Memoria { .. } => {
             vec2(46.0, (n.entradas.len() as f32 * 14.0 + 8.0).max(36.0))
         }
+        // Los botones son redondos o cuadrados como uno de verdad; el reloj lleva su onda
+        Tipo::Entrada(_, Clase::Pulsador | Clase::Enclavado) => vec2(30.0, 30.0),
+        Tipo::Entrada(_, Clase::Reloj) => vec2(42.0, 24.0),
         Tipo::Entrada(..) => vec2(30.0, 24.0),
         Tipo::Constante(_) => vec2(22.0, 22.0),
         Tipo::Salida(_) | Tipo::Visor(..) => vec2(24.0, 24.0),
@@ -178,6 +181,9 @@ pub(super) fn descripcion(red: &Netlist, pieza: Pieza) -> String {
                 Tipo::Entrada(x, Clase::Pulsador) => {
                     format!("Pulsador {x} (vale 1 mientras lo mantienes presionado)")
                 }
+                Tipo::Entrada(x, Clase::Enclavado) => {
+                    format!("Botón {x} (un click lo deja en 1, otro lo vuelve a 0)")
+                }
                 Tipo::Entrada(x, Clase::Reloj) => {
                     format!("Reloj {x} (lo mueven Ejecutar y Paso a paso)")
                 }
@@ -234,7 +240,7 @@ pub(super) fn dibujar(
     valores: &[Valor],
     entradas: &mut [bool],
     posiciones: &mut Posiciones,
-    ondas: &VecDeque<Vec<Valor>>,
+    ondas: &Ondas,
     cuadradas: &mut HashSet<String>,
 ) -> Dibujo {
     let c = paleta(ui);
@@ -365,7 +371,9 @@ pub(super) fn dibujar(
             && let Tipo::Entrada(_, clase) = red.nodos[i].tipo
         {
             match clase {
-                Clase::Interruptor if r.clicked() => entradas[k] = !entradas[k],
+                Clase::Interruptor | Clase::Enclavado if r.clicked() => {
+                    entradas[k] = !entradas[k];
+                }
                 Clase::Pulsador if r.is_pointer_button_down_on() => {
                     entradas[k] = true;
                     ui.ctx().request_repaint();
@@ -572,9 +580,33 @@ pub(super) fn dibujar(
         };
         let v = valor(i);
         match &red.nodos[i].tipo {
-            Tipo::Entrada(nombre, _) => {
-                p.rect(r, 5.0, relleno(v), trazo, StrokeKind::Inside);
-                texto(r.center(), Align2::CENTER_CENTER, v.simbolo());
+            Tipo::Entrada(nombre, clase) => {
+                match clase {
+                    Clase::Interruptor => {
+                        p.rect(r, 5.0, relleno(v), trazo, StrokeKind::Inside);
+                        texto(r.center(), Align2::CENTER_CENTER, v.simbolo());
+                    }
+                    Clase::Pulsador | Clase::Enclavado => {
+                        dibujar_boton(&p, c, r, v, *clase == Clase::Enclavado);
+                    }
+                    Clase::Reloj => {
+                        p.rect(r, 5.0, relleno(v), trazo, StrokeKind::Inside);
+                        // Onda cuadrada a la izquierda y el valor a la derecha
+                        let (x, arriba, abajo) = (r.left() + 6.0, r.top() + 7.0, r.bottom() - 7.0);
+                        let onda = [0.0, 4.0, 4.0, 9.0, 9.0, 14.0, 14.0, 18.0];
+                        let puntos = onda
+                            .iter()
+                            .enumerate()
+                            .map(|(k, dx)| pos2(x + dx, if k % 4 < 2 { abajo } else { arriba }))
+                            .collect();
+                        p.add(Shape::line(puntos, Stroke::new(1.3, c.tinta)));
+                        texto(
+                            r.right_center() - vec2(9.0, 0.0),
+                            Align2::CENTER_CENTER,
+                            v.simbolo(),
+                        );
+                    }
+                }
                 texto(
                     r.left_center() - vec2(8.0, 0.0),
                     Align2::RIGHT_CENTER,
@@ -778,7 +810,7 @@ pub(super) fn dibujar_visor(
     visor: Visor,
     bits: &[usize],
     valor: &dyn Fn(usize) -> Valor,
-    ondas: &VecDeque<Vec<Valor>>,
+    ondas: &Ondas,
 ) {
     // A la izquierda quedan los nombres de los pines y arriba el del visor
     let area = Rect::from_min_max(
@@ -822,14 +854,21 @@ pub(super) fn dibujar_visor(
         }
         // Una línea por señal, la muestra más nueva a la derecha
         Visor::Probe => {
+            // Solo las últimas: la historia completa se ve en la pestaña Ondas
+            let ultimas = ondas.muestras.len().min(MUESTRAS);
             let ancho = area.width() / MUESTRAS as f32;
-            let inicio = MUESTRAS - ondas.len();
+            let inicio = MUESTRAS - ultimas;
             let alto = (r.height() / (bits.len() + 1) as f32 * 0.3).min(6.0);
             for (k, &e) in bits.iter().enumerate() {
                 let y = altura_pin(r, k, bits.len());
+                let cual = ondas.indice(e);
                 let mut antes: Option<f32> = None;
-                for (s, muestra) in ondas.iter().enumerate() {
-                    let v = muestra.get(e).copied().unwrap_or_default();
+                let recientes = ondas.muestras.iter().skip(ondas.muestras.len() - ultimas);
+                for (s, muestra) in recientes.enumerate() {
+                    let v = cual
+                        .and_then(|i| muestra.valores.get(i))
+                        .copied()
+                        .unwrap_or_default();
                     let x = area.left() + (inicio + s) as f32 * ancho;
                     let altura = match v {
                         Valor::Uno => y - alto,
@@ -852,6 +891,52 @@ pub(super) fn dibujar_visor(
     }
 }
 
+/// Botón de verdad: un aro y la tapa encima. Suelto, la tapa está arriba con su sombra;
+/// presionado (1), se hunde y se pone verde. El pulsador es redondo; el de enclavamiento
+/// (`button.toggle`) es cuadrado y tiene una lucecita que queda prendida mientras vale 1.
+fn dibujar_boton(p: &egui::Painter, c: &Paleta, r: Rect, v: Valor, enclavado: bool) {
+    let trazo = Stroke::new(1.6, c.tinta);
+    let tapa = match v {
+        Valor::Uno => c.uno,
+        Valor::X => c.error,
+        _ => c.panel,
+    };
+    let hundido = v == Valor::Uno;
+    // La tapa baja 1 px al presionarla y la sombra desaparece
+    let centro = r.center() + vec2(0.0, if hundido { 1.0 } else { -1.0 });
+    let sombra = c.tenue.gamma_multiply(0.5);
+    if enclavado {
+        p.rect(r, 7.0, c.suave, trazo, StrokeKind::Inside);
+        let t = Rect::from_center_size(centro, r.size() - vec2(10.0, 10.0));
+        if !hundido {
+            p.rect_filled(t.translate(vec2(0.0, 2.0)), 4.0, sombra);
+        }
+        p.rect(t, 4.0, tapa, Stroke::new(1.2, c.tinta), StrokeKind::Inside);
+        // La luz del enclavamiento, en la esquina del aro
+        let luz = if hundido { c.uno } else { c.panel };
+        p.circle(
+            r.right_top() + vec2(-5.0, 5.0),
+            2.5,
+            luz,
+            Stroke::new(1.0, c.tinta),
+        );
+    } else {
+        let radio = r.width() / 2.0;
+        p.circle(r.center(), radio - 0.8, c.suave, trazo);
+        if !hundido {
+            p.circle_filled(centro + vec2(0.0, 2.0), radio - 5.0, sombra);
+        }
+        p.circle(centro, radio - 5.0, tapa, Stroke::new(1.2, c.tinta));
+    }
+    p.text(
+        centro,
+        Align2::CENTER_CENTER,
+        v.simbolo(),
+        FontId::monospace(11.0),
+        c.tinta,
+    );
+}
+
 /// Pone en `v` todas las entradas de la clase `clase`. Devuelve si alguna estaba en 1.
 pub(super) fn poner(red: &Netlist, entradas: &mut [bool], clase: Clase, v: bool) -> bool {
     let mut habia = false;
@@ -866,32 +951,4 @@ pub(super) fn poner(red: &Netlist, entradas: &mut [bool], clase: Clase, v: bool)
         }
     }
     habia
-}
-
-/// Guarda los valores de la red para las sondas: en cada medio ciclo del reloj
-/// (`tic`) o cuando cambia una señal que miran
-pub(super) fn muestrear(
-    red: &Netlist,
-    valores: &[Valor],
-    ondas: &mut VecDeque<Vec<Valor>>,
-    tic: bool,
-) {
-    let mut sondas = red
-        .nodos
-        .iter()
-        .filter(|n| matches!(n.tipo, Tipo::Visor(Visor::Probe, _)))
-        .flat_map(|n| n.entradas.iter())
-        .peekable();
-    if sondas.peek().is_none() {
-        return;
-    }
-    let cambio = ondas
-        .back()
-        .is_none_or(|u| sondas.any(|&e| u.get(e) != valores.get(e)));
-    if tic || cambio {
-        if ondas.len() == MUESTRAS {
-            ondas.pop_front();
-        }
-        ondas.push_back(valores.to_vec());
-    }
 }
