@@ -1,6 +1,9 @@
 //! Solución desde una tabla de verdad: una suma de productos chica que la cumple,
 //! ya escrita como circuito.
 
+use crate::parser::{Acceso, Expr, Indice, Termino};
+use crate::{Compuerta, Valor};
+
 /// Un producto: por cada entrada, `Some(true)` si va tal cual, `Some(false)` si va
 /// negada y `None` si no aparece.
 pub type Producto = Vec<Option<bool>>;
@@ -160,7 +163,8 @@ fn puertos(bits: &[String]) -> String {
         .join(", ")
 }
 
-fn expresion(entradas: &[String], suma: &[Producto]) -> String {
+/// La suma de productos como fórmula: `!A * B + C` (`0` si no hay productos)
+pub fn expresion(entradas: &[String], suma: &[Producto]) -> String {
     let producto = |p: &Producto| {
         let literales: Vec<String> = entradas
             .iter()
@@ -183,9 +187,106 @@ fn expresion(entradas: &[String], suma: &[Producto]) -> String {
     }
 }
 
+/// Señales de una fórmula de un bit (`A * !B + C`), cada una una vez y en orden de
+/// aparición: `A`, `Q[2]`, `m.S`. `None` si tiene algo que no se puede ver como fórmula
+/// (instancias, `split`, memorias, `tristate`, rangos o índices con la variable del `for`).
+pub fn variables(e: &Expr) -> Option<Vec<String>> {
+    fn juntar(e: &Expr, v: &mut Vec<String>) -> Option<()> {
+        match e {
+            Expr::Senal(a) => {
+                let t = texto(a)?;
+                if !v.contains(&t) {
+                    v.push(t);
+                }
+            }
+            Expr::Constante(_) => {}
+            Expr::Compuerta(Compuerta::Tristate, _) => return None,
+            Expr::Compuerta(_, args) => {
+                for a in args {
+                    juntar(a, v)?;
+                }
+            }
+            Expr::Instancia(..) | Expr::Split(..) | Expr::Molde(..) => return None,
+        }
+        Some(())
+    }
+    let mut v = Vec::new();
+    juntar(e, &mut v)?;
+    Some(v)
+}
+
+/// Valor de la fórmula en cada fila, con las `vars` de [`variables`]: como en la tabla de
+/// verdad, la primera variable va en el bit más alto.
+pub fn salidas(e: &Expr, vars: &[String]) -> Vec<bool> {
+    fn valor(e: &Expr, vars: &[String], fila: usize) -> Valor {
+        match e {
+            Expr::Senal(a) => {
+                let k = texto(a).and_then(|t| vars.iter().position(|v| *v == t));
+                k.map_or(Valor::X, |k| {
+                    Valor::de(fila >> (vars.len() - 1 - k) & 1 == 1)
+                })
+            }
+            Expr::Constante(b) => Valor::de(*b),
+            Expr::Compuerta(g, args) => g.evaluar_con(args.iter().map(|a| valor(a, vars, fila))),
+            _ => Valor::X,
+        }
+    }
+    (0..1usize << vars.len())
+        .map(|f| valor(e, vars, f) == Valor::Uno)
+        .collect()
+}
+
+/// `A`, `Q[2]` o `m.S`; `None` con un rango o un índice que no es un número
+fn texto(a: &Acceso) -> Option<String> {
+    fn indice(i: &Option<Box<Indice>>) -> Option<String> {
+        let Some(i) = i else {
+            return Some(String::new());
+        };
+        if i.hasta.is_some() {
+            return None;
+        }
+        let mut total: i64 = 0;
+        for (positivo, t) in &i.desde.terminos {
+            let Termino::Numero(n) = t else {
+                return None;
+            };
+            let n = i64::try_from(*n).ok()?;
+            total += if *positivo { n } else { -n };
+        }
+        Some(format!("[{total}]"))
+    }
+    let mut t = a.nombre.texto.clone() + &indice(&a.indice)?;
+    if let Some((m, i)) = &a.miembro {
+        t += &format!(".{}{}", m.texto, indice(i)?);
+    }
+    Some(t)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn variables_y_salidas_de_una_formula() {
+        let c = crate::parser::parsear("circuit K { Y = A * !B + Q[1] + A; }").unwrap();
+        let crate::parser::Sentencia::Asignar(_, e) = &c[0].sentencias[0] else {
+            panic!("se esperaba una asignación");
+        };
+        let vars = variables(e).unwrap();
+        assert_eq!(vars, ["A", "B", "Q[1]"]);
+        // Filas A B Q[1]: 1 si Q[1] o A (A * !B ya queda dentro de A)
+        assert_eq!(
+            salidas(e, &vars),
+            [false, true, false, true, true, true, true, true]
+        );
+        let c = crate::parser::parsear("circuit K { Y = M(A); Z = Q[0..1]; }").unwrap();
+        for s in &c[0].sentencias {
+            let crate::parser::Sentencia::Asignar(_, e) = s else {
+                panic!();
+            };
+            assert_eq!(variables(e), None);
+        }
+    }
 
     #[test]
     fn xor_y_casos_extremos() {

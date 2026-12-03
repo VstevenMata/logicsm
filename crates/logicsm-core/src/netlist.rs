@@ -220,6 +220,35 @@ fn puerto<'c>(puertos: &'c [Puerto], nombre: &str) -> Option<&'c Puerto> {
     puertos.iter().find(|p| p.nombre.texto == nombre)
 }
 
+/// Nombre de cada bit de `e` para las ondas de una sonda: `q0`, `Q[2]`, `fa.S`, `Q[3]`…
+/// Lo que no es una señal (una fórmula) se llama `·`.
+fn rotular(e: &Expr, bits: usize, vars: &Variables) -> Vec<String> {
+    let Expr::Senal(a) = e else {
+        return vec!["·".into(); bits];
+    };
+    let mut base = a.nombre.texto.clone();
+    let mut indice = a.indice.as_deref();
+    if let Some((m, i)) = &a.miembro {
+        base = format!("{base}.{}", m.texto);
+        indice = i.as_deref().or(indice);
+    }
+    let desde = indice.and_then(|i| evaluar(&i.desde, vars).ok());
+    let hasta = indice
+        .and_then(|i| i.hasta.as_ref())
+        .and_then(|h| evaluar(h, vars).ok());
+    match (desde, hasta) {
+        (None, _) if bits == 1 => vec![base],
+        (None, _) => (0..bits).map(|k| format!("{base}[{k}]")).collect(),
+        (Some(d), Some(h)) => {
+            let paso = if h < d { -1 } else { 1 };
+            (0..bits as i64)
+                .map(|k| format!("{base}[{}]", d + k * paso))
+                .collect()
+        }
+        (Some(d), None) => vec![format!("{base}[{d}]"); bits],
+    }
+}
+
 fn evaluar(e: &IExpr, vars: &Variables) -> Result<i64, Error> {
     let mut total: i64 = 0;
     for (positivo, t) in &e.terminos {
@@ -1072,8 +1101,11 @@ impl<'a> Elaborador<'a> {
         }
         self.ambitos[id].visores.insert(n.clone());
         let mut bits = Vec::new();
+        let mut rotulos = Vec::new();
         for s in senales {
-            bits.extend(self.construir(id, s, vars)?);
+            let nuevos = self.construir(id, s, vars)?;
+            rotulos.extend(rotular(s, nuevos.len(), vars));
+            bits.extend(nuevos);
         }
         let (esperados, pines): (usize, Vec<String>) = match tipo {
             Visor::Led => (1, vec![String::new()]),
@@ -1098,7 +1130,8 @@ impl<'a> Elaborador<'a> {
                     .chain((0..c).map(|k| format!("C{k}")))
                     .collect(),
             ),
-            Visor::Probe => (bits.len(), (0..bits.len()).map(|k| k.to_string()).collect()),
+            // La sonda rotula cada onda con la señal que mira
+            Visor::Probe => (bits.len(), rotulos),
         };
         if bits.len() != esperados {
             let detalle = match tipo {

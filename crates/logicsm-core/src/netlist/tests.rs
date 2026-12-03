@@ -392,3 +392,24 @@ fn un_circuito_exageradamente_grande_se_corta_a_tiempo() {
         for (i = 0; i < 1024; i++) { for (j = 0; j < 1024; j++) { for (k = 0; k < 1024; k++) { Y = A; } } } }";
     assert!(demasiado(&errores(anidados)));
 }
+
+#[test]
+fn la_sonda_rotula_cada_onda_y_button_toggle() {
+    let red = compilar(
+        "circuit M { in A; out S; S = A; }
+         main { in A, Q[3]; button.toggle T; m = M(A);
+             probe P(A, Q, Q[2..1], m.S, A * T); }",
+    )
+    .unwrap();
+    let sonda = red.instancias.iter().find(|i| i.nombre == "P").unwrap();
+    let nombres: Vec<&str> = sonda.entradas.iter().map(|e| e.0.as_str()).collect();
+    assert_eq!(
+        nombres,
+        ["A", "Q[0]", "Q[1]", "Q[2]", "Q[2]", "Q[1]", "m.S", "·"]
+    );
+    assert!(
+        red.nodos
+            .iter()
+            .any(|n| matches!(&n.tipo, Tipo::Entrada(x, Clase::Enclavado) if x == "T"))
+    );
+}

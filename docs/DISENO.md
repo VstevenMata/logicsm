@@ -140,8 +140,9 @@ Hay dos formas de escribirlos:
 
 | Componente  | Código            | Comportamiento                                    |
 |-------------|-------------------|---------------------------------------------------|
-| Interruptor | `in A;`           | Un click lo enciende y queda encendido            |
-| Pulsador    | `button B;`       | Vale 1 solo mientras se mantiene presionado       |
+| Interruptor | `in A;`           | Un click lo enciende y queda encendido (se dibuja como un cuadrito con 0/1) |
+| Pulsador    | `button B;`       | Vale 1 solo mientras se mantiene presionado (botón redondo que se hunde) |
+| Botón con enclavamiento | `button.toggle T;` | Un click lo deja en 1 y otro lo vuelve a 0 (botón cuadrado con luz; como el `Button` con *Toggle* de LogicCircuit) |
 | Constante   | `0`, `1`          | Directo donde va una señal                        |
 | Reloj       | `clock CLK;`      | Alterna 0/1 con la frecuencia del sistema (todos los `clock` juntos) |
 
@@ -155,7 +156,7 @@ Si un circuito con `in`/`button`/`clock` se usa dentro de otro, esas entradas se
 | LED                 | `led L(Q);`                              | Encendido cuando Q = 1              |
 | Display 7 segmentos | `display7 D(a, b, c, d, e, f, g, dp);`   | Una señal por segmento              |
 | Matriz de LEDs      | `matrix M(8, 8, filas, cols);`           | Como en LogicCircuit: un bit por fila y uno por columna (se enciende con los dos en 1), o un bit por LED (64 bits) |
-| Sonda / osciloscopio| `probe P(CLK, Q);`                       | Diagrama de ondas en el tiempo      |
+| Sonda / osciloscopio| `probe P(CLK, Q);`                       | Diagrama de ondas en el tiempo: en su caja del lienzo (últimas 48 muestras) y en la pestaña **Ondas** (600 muestras, frecuencia medida, buses en hexadecimal, regla y zoom) |
 
 ### Compuertas y componentes internos
 
@@ -206,7 +207,7 @@ stmt        = port_decl
 
 port        = IDENT [ "[" INT "]" ] ;         (* A  o  A[8] = bus de 8 bits *)
 
-port_decl   = ( "in" | "out" | "button" | "clock" ) port { "," port } ";" ;
+port_decl   = ( "in" | "out" | "button" | "button.toggle" | "clock" ) port { "," port } ";" ;
 device_decl = DEVICE IDENT "(" args ")" ";" ;           (* led L(Q); *)
             | "matrix" IDENT "(" INT "," INT "," args ")" ";" ;
 DEVICE      = "led" | "display7" | "probe" ;

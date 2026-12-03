@@ -281,6 +281,11 @@ impl Interfaz {
                 self.ver_inferior = true;
                 self.parte = Vista::Abajo;
             }
+            if opcion(ui, "Mapa K", "") {
+                self.pestana = Pestana::MapaK;
+                self.ver_inferior = true;
+                self.parte = Vista::Abajo;
+            }
         });
         submenu(ui, movil, tocado, "Ayuda", |ui| {
             filas_chicas(ui);

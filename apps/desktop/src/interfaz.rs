@@ -22,11 +22,15 @@ use std::time::Duration;
 mod dibujo;
 mod editor;
 mod exportar;
+mod mapa_k;
+mod ondas;
 mod paneles;
 mod tabla;
 mod tema;
 use dibujo::*;
 use exportar::*;
+use mapa_k::*;
+use ondas::*;
 use tabla::*;
 pub use tema::estilo;
 use tema::*;
@@ -87,6 +91,7 @@ enum Pestana {
     Problemas,
     Tabla,
     Ondas,
+    MapaK,
     Salida,
 }
 
@@ -148,8 +153,14 @@ pub struct Interfaz {
     ultimo_tic: f64,
     /// Paso a paso movió el reloj: la sonda guarda una muestra aunque nada cambie
     tic: bool,
-    /// Valores de todos los nodos en las últimas muestras, para dibujar las sondas
-    ondas: VecDeque<Vec<Valor>>,
+    /// Lo que miran las sondas en las últimas muestras (lienzo y pestaña Ondas)
+    ondas: Ondas,
+    /// Pestaña Ondas: ancho de cada muestra, buses abiertos en bits y la regla fija
+    vista_ondas: VistaOndas,
+    /// Línea del código (archivo, número) cuyo mapa K se dibuja: la última que tuvo el cursor
+    linea_k: Option<(String, usize)>,
+    /// El mapa K de esa línea, armado una vez por texto (`clave`), con lo que se editó
+    mapa_k: Option<(u64, Result<MapaK, String>)>,
     /// Mensajes de la pestaña Salida (archivos abiertos, guardados, errores)
     salida: Vec<String>,
     pestana: Pestana,
@@ -313,7 +324,10 @@ impl Interfaz {
             reloj: false,
             ultimo_tic: 0.0,
             tic: false,
-            ondas: VecDeque::new(),
+            ondas: Ondas::default(),
+            vista_ondas: VistaOndas::default(),
+            linea_k: None,
+            mapa_k: None,
             salida: Vec::new(),
             pestana: Pestana::Problemas,
             ver_proyecto: true,
@@ -414,7 +428,7 @@ impl Interfaz {
                 self.oscila_con = None;
                 self.tabla = None;
                 self.comparacion = None;
-                self.ondas.clear();
+                self.ondas = Ondas::default();
                 self.avisos = entradas_sin_usar(&red);
                 self.red = Some(red);
             }
@@ -669,7 +683,7 @@ impl Interfaz {
     fn reiniciar(&mut self) {
         self.entradas.fill(false);
         self.reloj = false;
-        self.ondas.clear();
+        self.ondas = Ondas::default();
         self.oscila_con = None;
         if let Some(red) = &self.red {
             self.estado.reiniciar(red);
@@ -730,7 +744,7 @@ impl Interfaz {
             poner(red, &mut self.entradas, Clase::Reloj, self.reloj);
             self.simular();
             let Some(red) = &self.red else { return };
-            muestrear(red, &self.estado.valores, &mut self.ondas, true);
+            muestrear(red, &self.estado.valores, &mut self.ondas, true, self.reloj);
             // Si oscila, cada medio ciclo cuesta 4N pasos: el reloj espera al próximo cuadro
             if !self.estable {
                 break;
@@ -1039,6 +1053,7 @@ impl eframe::App for Interfaz {
                 &self.estado.valores,
                 &mut self.ondas,
                 std::mem::take(&mut self.tic),
+                self.reloj,
             );
             // Los pulsadores vuelven a 0; el dibujo los pone en 1 si siguen presionados.
             // Uno que se soltó necesita otro cuadro para simularse en 0.

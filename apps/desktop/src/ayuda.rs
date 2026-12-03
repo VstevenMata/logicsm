@@ -465,11 +465,17 @@ pub fn guia(ui: &mut egui::Ui) {
          for (i = 1; i < 4; i++) {\n    b[i].Cin = b[i-1].Cout;\n}",
     );
 
-    seccion(ui, "Pulsador y reloj");
-    ui.label("Son entradas como in. Dentro de otro circuito se comportan como pines normales:");
+    seccion(ui, "Botones y reloj");
+    ui.label(
+        "Son entradas como in, pero se dibujan distinto. Dentro de otro circuito se comportan \
+         como pines normales:",
+    );
     codigo(
         ui,
-        "button B;    // pulsador: vale 1 mientras se mantiene presionado\nclock CLK;   // reloj",
+        "in A;            // variable: un click la cambia (cuadrito con 0 o 1)\n\
+         button B;        // pulsador redondo: vale 1 mientras lo mantienes presionado\n\
+         button.toggle T; // botón cuadrado: un click lo deja en 1 y otro lo vuelve a 0\n\
+         clock CLK;       // reloj (con su onda cuadrada): lo mueve Ejecutar",
     );
 
     seccion(ui, "Memorias");
@@ -492,7 +498,7 @@ pub fn guia(ui: &mut egui::Ui) {
         "led L(Q);\n\
          display7 D(a, b, c, d, e, f, g, dp);  // o un bus: display7 D(X);\n\
          matrix M(8, 8, filas, columnas);\n\
-         probe P(CLK, Q);                      // dibuja las ondas en el lienzo",
+         probe P(CLK, Q);                      // ondas en el lienzo y en la pestaña Ondas",
     );
 
     seccion(ui, "Reglas");
@@ -548,6 +554,31 @@ pub fn guia(ui: &mut egui::Ui) {
              no, en qué combinación difieren.",
             "Con latches o flip-flops la tabla sale en X (cada fila arranca sin saber qué \
              guardan): marca \"Partir desde Reset\" para que arranquen en 0.",
+        ],
+    );
+    subtitulo(ui, "Ondas");
+    lista(
+        ui,
+        &[
+            "Muestra lo que miran las sondas (probe) como un analizador lógico: una fila por \
+             señal, con su frecuencia medida a la derecha del nombre.",
+            "Un bus (Q[0], Q[1]...) se ve en una fila con su valor en hexadecimal; tócalo para \
+             verlo bit a bit.",
+            "Las líneas tenues marcan cada flanco de subida del reloj. Toca una muestra para \
+             fijar la regla y ver el valor de cada señal en ese momento.",
+            "Desliza para ver lo anterior; acerca con dos dedos, Ctrl + rueda o los botones.",
+        ],
+    );
+    subtitulo(ui, "Mapa K");
+    lista(
+        ui,
+        &[
+            "Toca una línea con una fórmula (Y = A * !B + C;) y la pestaña dibuja su mapa de \
+             Karnaugh, de 1 a 5 variables (con 5, dos mapas).",
+            "Cada grupo de la fórmula mínima tiene su color. La fórmula aparece arriba: toca un \
+             término para resaltar su grupo.",
+            "Toca una celda para cambiarla entre 0, 1 y X (no importa) y el mapa se vuelve a \
+             agrupar. \"Escribir la mínima en el código\" cambia esa línea por la fórmula mínima.",
         ],
     );
     subtitulo(ui, "Proyecto");
